@@ -358,6 +358,11 @@ pub struct Gpu {
     horde_pose_gen: Vec<u64>,
     horde_pose_slot_gen: [Vec<u64>; FRAMES],
     horde_pose_cache: Vec<Vec<u8>>,
+    swarm_buf: u64, // the instances of the shared meshes drawn many times over (swarm_draw), a part for each frame slot
+    swarm_mem: u64,
+    swarm_ptr: *mut u8,
+    swarm_cap: usize,  // how many fit per frame slot
+    swarm_used: usize, // written this frame
     cloud: CloudPass,        // the cloud layer (clouds.rs), off unless FANG_VK_CLOUDS=1
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     bound_vb_block: usize,   // pool block currently bound at binding 0 offset 0 (usize::MAX if none)
@@ -625,6 +630,11 @@ impl Gpu {
             horde_pose_gen: Vec::new(),
             horde_pose_slot_gen: [Vec::new(), Vec::new()],
             horde_pose_cache: Vec::new(),
+            swarm_buf: 0,
+            swarm_mem: 0,
+            swarm_ptr: std::ptr::null_mut(),
+            swarm_cap: 0,
+            swarm_used: 0,
             bound_pipe: BOUND_WORLD,
             bound_vb_block: usize::MAX,
             hud_verts: Vec::new(),
@@ -3828,6 +3838,7 @@ impl Gpu {
         self.dyn_cursor = 0;
         self.wires.clear();
         self.horde_inst_used = 0;
+        self.swarm_used = 0;
         self.grove.used = 0;
         self.puffs.used = 0;
         self.puffs.veils = false;
@@ -4404,6 +4415,61 @@ impl Gpu {
         }
         self.bound_vb_block = usize::MAX;
         self.horde_inst_used += inst.len();
+        self.stats.draws += 1;
+        self.stats.triangles += (verts / 3) * (inst.len() as u32);
+        true
+    }
+
+    // ---- uploaded meshes drawn many times over ----------------------------------------------------------------------
+
+    // Draws a mesh of upload_mesh once for every instance: a pose that is shared by thousands and never changes, so it is skinned and uploaded once
+    // (a swarm; no region of the horde's buffer is taken). `people`: the dressed pipeline, the mesh and the instances as people_draw takes them;
+    // else as horde_draw does. `cast`: they throw shadows (with the look on). The instances go to a buffer of their own, made at the first
+    // call with room for `most` a frame. False if nothing was drawn.
+    pub fn swarm_draw(&mut self, id: MeshId, inst: &[HordeInstance], most: usize, people: bool, cast: bool) -> bool {
+        if !self.in_frame || inst.is_empty() || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 || (people && !self.look.on) {
+            return false;
+        }
+        if self.swarm_buf == 0 {
+            let total = (FRAMES * most * INSTANCE_BYTES) as u64;
+            let made = self.create_buffer(total, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+            let (b, m) = match made {
+                Ok((b, m, _f)) => (b, m),
+                Err(_) => return false,
+            };
+            self.swarm_ptr = match self.map(m) {
+                Ok(p) => p,
+                Err(_) => return false,
+            };
+            self.swarm_buf = b;
+            self.swarm_mem = m;
+            self.swarm_cap = most;
+        }
+        if self.swarm_used + inst.len() > self.swarm_cap {
+            self.dynamic_overflow = true;
+            return false;
+        }
+        let at = (self.frame_slot * self.swarm_cap + self.swarm_used) * INSTANCE_BYTES;
+        // SAFETY: the instances [used, used + len) are inside this frame slot's part of the mapped buffer, and begin_frame waited for the slot
+        unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.swarm_ptr.add(at), inst.len() * INSTANCE_BYTES) };
+        let buf = self.meshes[id].buffer;
+        let off = self.meshes[id].offset;
+        let verts = self.meshes[id].vertices;
+        if cast {
+            self.look_cast_swarm(buf, off, verts, self.swarm_buf, at as u64, inst, people);
+        }
+        self.push_frame(Vec3::ZERO);
+        self.use_pipeline(if people { BOUND_PEOPLE } else { BOUND_HORDE });
+        let offs: [u64; 2] = [off, at as u64];
+        let bufs: [u64; 2] = [buf, self.swarm_buf];
+        // SAFETY: recording with a pipeline of two bindings bound: binding 0 the mesh's `verts` vertices in its pool block, binding 1 one record per
+        // drawn instance at `at`
+        unsafe {
+            vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts, inst.len() as u32, 0, 0);
+        }
+        self.bound_vb_block = usize::MAX;
+        self.swarm_used += inst.len();
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * (inst.len() as u32);
         true
@@ -5179,6 +5245,8 @@ impl Drop for Gpu {
                 self.destroy_buffer(b, m);
             }
             let (b, m) = (self.horde_buf, self.horde_mem);
+            self.destroy_buffer(b, m);
+            let (b, m) = (self.swarm_buf, self.swarm_mem);
             self.destroy_buffer(b, m);
             for i in 0..FRAMES {
                 let (b, m) = (self.far_buf[i], self.far_mem[i]);
