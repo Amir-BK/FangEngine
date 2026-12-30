@@ -55,72 +55,85 @@ const mat2 R2 = mat2(0.6, -0.8, 0.8, 0.6);
 void flame() {
     float t = pc.clock.x;
     float seed = fract(v_own.y * 0.1031);
+    float pulse = 0.90 + 0.18 * lk_noise(vec2(seed * 37.0, t * 2.8), 2.0);
     float x = v_uv.x * 1.55;  // in half widths
-    float y = v_uv.y * 1.25;  // in heights
+    float y = (v_uv.y * 1.25) / pulse;  // in heights
     float wind_x = v_lit.x;
     float wind_mag = v_lit.y;
+    float y_buoy = y * (1.0 + 0.35 * y);
     x -= wind_x * y * y * 0.32;
-    float rate = (2.2 + 1.3 * fract(seed * 7.13)) * (1.0 + 0.45 * wind_mag); // (no two move in step)
+    float rate = (2.3 + 1.4 * fract(seed * 7.13)) * (1.0 + 0.48 * wind_mag); // (no two move in step)
     vec2 from = vec2(seed * 613.0, seed * 271.0);
     float many = clamp(v_own.w / 0.17, 1.0, 6.0);
     float broad = smoothstep(1.0, 1.9, many);
     float d = -1.0;
     float a = 0.0;
     float heat = 0.0;
-    float edge_mask = smoothstep(1.0, 0.80, abs(v_uv.x)) * smoothstep(1.0, 0.88, v_uv.y);
+    float base_lick = 0.0;
+    float edge_mask = smoothstep(1.0, 0.78, abs(v_uv.x)) * smoothstep(1.0, 0.86, v_uv.y);
     if (broad < 1.0) {
-        vec2 p = vec2(x, y);
+        vec2 p = vec2(x, y_buoy);
         float sway = lk_noise(from + vec2(p.x * 0.65, p.y * 1.3 - t * rate), 2.0) - 0.5;
-        vec2 warped = R1 * vec2(p.x * 1.05 + sway * 0.55, p.y * 1.55 - t * rate * 1.55);
-        float lick = lk_noise(from * 1.7 + warped, 4.0) - 0.5;
-        float ridge = 1.0 - abs(2.0 * lk_noise(from * 2.3 + R2 * vec2(p.x * 1.8 + lick * 0.5, p.y * 2.4 - t * rate * 2.2), 8.0) - 1.0);
+        vec2 curl = R1 * vec2(p.x * 1.05 + sway * 0.62, p.y * 1.55 - t * rate * 1.6);
+        float lick = lk_noise(from * 1.7 + curl, 4.0) - 0.5;
+        float ridge = 1.0 - abs(2.0 * lk_noise(from * 2.3 + R2 * vec2(p.x * 1.85 + lick * 0.6, p.y * 2.45 - t * rate * 2.35), 8.0) - 1.0);
         float fine = ridge - 0.5;
-        float xw = x + sway * 1.25 * y + lick * 0.55 * y;
-        // the body: round at its foot, narrowing to the top, where rotated turbulence breaks it into licking tongues and tip wisps
-        float body = (1.08 - 0.88 * y) * sqrt(clamp(y * 5.2 + 0.12, 0.0, 1.0));
-        float dn = body - abs(xw) + (lick * 0.95 + 0.72 * fine) * (0.16 + 1.55 * y * y) - 1.35 * max(y - 0.82, 0.0);
-        float wisp = smoothstep(0.62, 0.88, ridge) * smoothstep(0.55, 0.85, y) * smoothstep(1.22, 0.92, y) * smoothstep(0.95, 0.25, abs(xw));
-        a = clamp(smoothstep(-0.04, 0.30, dn) * smoothstep(1.24, 0.72, y) * edge_mask * smoothstep(0.0, 0.06, y) + wisp * 0.55 * edge_mask, 0.0, 1.0);
-        heat = clamp(dn * 0.95 + 0.62 - 1.38 * y + 0.42 * fine + 0.12 * (1.0 - smoothstep(0.0, 0.30, y)), 0.0, 1.0);
+        base_lick = lick;
+        float xw = x + sway * 1.32 * y + lick * 0.68 * y * (0.4 + 0.6 * y);
+        // the body: round at its foot, narrowing to the top, where rotated turbulence breaks it into licking tongues and detached tip wisps
+        float body = (1.10 - 0.90 * y) * sqrt(clamp(y * 5.2 + 0.12, 0.0, 1.0));
+        float dn = body - abs(xw) + (lick * 1.02 + 0.78 * fine) * (0.16 + 1.60 * y * y) - 1.30 * max(y - 0.82, 0.0);
+        float wisp_n = lk_noise(from * 3.1 + vec2(xw * 1.6 + lick * 0.5, y_buoy * 2.8 - t * rate * 2.9), 4.0);
+        float wisp = smoothstep(0.56, 0.86, ridge * 0.6 + wisp_n * 0.55) * smoothstep(0.52, 0.82, y) * smoothstep(1.24, 0.90, y) * smoothstep(0.95, 0.22, abs(xw));
+        float foot_fade = smoothstep(0.0, 0.13, y + 0.055 * lick);
+        a = clamp(smoothstep(-0.04, 0.28, dn) * smoothstep(1.26, 0.70, y) * edge_mask * foot_fade + wisp * 0.62 * edge_mask, 0.0, 1.0);
+        heat = clamp(dn * 0.98 + 0.64 - 1.34 * y + 0.44 * fine + 0.14 * (1.0 - smoothstep(0.0, 0.30, y)), 0.0, 1.0);
         d = dn;
     }
     if (broad > 0.0) {
         float u = x * many;                                // in widths of a small one
-        float v = y * clamp(v_own.z / 0.7, 1.0, 3.0);      // and heights
-        float sway = lk_noise(from + vec2(u * 0.35, v * 0.8 - t * rate * 0.8), 2.0) - 0.5;
-        u += sway * 1.15 * min(v, 1.25);
+        float v = y_buoy * clamp(v_own.z / 0.7, 1.0, 3.0); // and heights
+        float sway = lk_noise(from + vec2(u * 0.35, v * 0.8 - t * rate * 0.85), 2.0) - 0.5;
+        u += sway * 1.25 * min(v, 1.25);
         float comb = lk_noise(from * 1.3 + vec2(u * 0.42, -t * 0.85), 2.0);
-        vec2 uw = R1 * vec2(u * 0.72, v - t * rate * 1.45);
+        float comb2 = lk_noise(from * 2.1 + vec2(u * 0.88 + sway * 0.5, -t * 1.55), 4.0);
+        float combs = 0.65 * comb + 0.35 * comb2;
+        vec2 uw = R1 * vec2(u * 0.72 + sway * 0.35, v - t * rate * 1.5);
         float lick = lk_noise(from * 1.7 + uw, 4.0) - 0.5;
-        float ridge = 1.0 - abs(2.0 * lk_noise(from * 2.3 + R2 * vec2(u * 1.2 + lick * 0.45, v * 1.65 - t * rate * 2.05), 8.0) - 1.0);
+        float ridge = 1.0 - abs(2.0 * lk_noise(from * 2.3 + R2 * vec2(u * 1.25 + lick * 0.52, v * 1.7 - t * rate * 2.15), 8.0) - 1.0);
         float fine = ridge - 0.5;
+        base_lick = mix(base_lick, lick, broad);
         float side = clamp(1.0 - x * x * 0.76, 0.0, 1.0);
-        float up = y / ((0.30 + 0.82 * comb) * sqrt(side) + 0.02); // of the tongue that is here, 1 at its tip
-        float db = 1.0 - up + (lick * 1.20 + fine * 0.85) * (0.34 + 0.78 * min(up, 1.3));
-        float foot = smoothstep(-0.06, 0.32, v - 0.30 * (1.0 - side) + (lick * 0.5 + fine * 0.45) * 0.55);
-        float thick = smoothstep(0.0, 0.36, db) * foot * edge_mask;
-        float hot = clamp(0.14 + 0.28 * foot + 0.42 * min(db, 0.80) - 0.58 * up + 0.75 * lick + 0.52 * fine, 0.0, 1.0);
+        float up = y / ((0.28 + 0.88 * combs) * sqrt(side) + 0.02); // of the tongue that is here, 1 at its tip
+        float db = 1.0 - up + (lick * 1.24 + fine * 0.90) * (0.34 + 0.80 * min(up, 1.3));
+        float foot = smoothstep(-0.04, 0.30, v - 0.28 * (1.0 - side) + (lick * 0.55 + fine * 0.45) * 0.55);
+        float tip_wisp = smoothstep(0.60, 0.88, ridge) * smoothstep(0.55, 0.88, up) * smoothstep(1.30, 0.95, up) * side;
+        float thick = clamp(smoothstep(0.0, 0.34, db) * foot * edge_mask + tip_wisp * 0.45 * edge_mask, 0.0, 1.0);
+        float hot = clamp(0.16 + 0.30 * foot + 0.44 * min(db, 0.82) - 0.56 * up + 0.78 * lick + 0.55 * fine, 0.0, 1.0);
         d = mix(d, db, broad);
         a = mix(a, thick, broad);
         heat = mix(heat, hot, broad);
     }
-    float glow_a = smoothstep(-0.28, 0.08, d) * (1.0 - smoothstep(0.06, 0.42, d)) * edge_mask * smoothstep(0.0, 0.08, y) * smoothstep(1.24, 0.68, y) * 0.22 * v_color.a;
+    float body_fade = smoothstep(0.0, 0.13, y + 0.055 * base_lick);
+    float glow_a = smoothstep(-0.30, 0.08, d) * (1.0 - smoothstep(0.06, 0.44, d)) * edge_mask * body_fade * smoothstep(1.26, 0.66, y) * 0.14 * v_color.a;
+    // soft wider radiative glow halo (adds warmth with zero cover so it never darkens what is behind)
+    float soft_halo = smoothstep(1.0, 0.15, abs(v_uv.x)) * smoothstep(0.0, 0.28, y) * smoothstep(1.05, 0.28, y) * 0.04 * v_color.a;
     a *= v_color.a;
-    if (a + glow_a <= 0.003) {
+    if (a + glow_a + soft_halo <= 0.003) {
         discard;
     }
-    // incandescent blackbody palette in linear HDR: naturally blooms past tonemapper threshold
-    vec3 col = mix(vec3(0.68, 0.07, 0.01), vec3(0.96, 0.24, 0.02), smoothstep(0.0, 0.35, heat));
-    col = mix(col, vec3(1.00, 0.54, 0.06), smoothstep(0.35, 0.68, heat));
-    col = mix(col, vec3(1.00, 0.82, 0.28), smoothstep(0.68, 0.88, heat));
-    col = mix(col, vec3(1.00, 0.96, 0.78), smoothstep(0.88, 1.00, heat));
-    col = lk_linear(col) * mix(1.3, 4.8, heat * heat);
+    // deeper fiery blackbody palette in linear HDR: crimson -> vivid orange -> golden amber -> bright warm core
+    vec3 col = mix(vec3(0.55, 0.03, 0.005), vec3(0.95, 0.18, 0.01), smoothstep(0.0, 0.35, heat));
+    col = mix(col, vec3(1.00, 0.44, 0.03), smoothstep(0.35, 0.68, heat));
+    col = mix(col, vec3(1.00, 0.76, 0.16), smoothstep(0.68, 0.90, heat));
+    col = mix(col, vec3(1.00, 0.95, 0.68), smoothstep(0.90, 1.00, heat));
+    col = lk_linear(col) * mix(0.85, 2.55, heat * heat);
     vec3 haze_col = v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3));
     col = mix(haze_col, col, v_haze_by);
-    vec3 halo_col = mix(haze_col, lk_linear(vec3(0.95, 0.26, 0.03)) * 1.4, v_haze_by);
-    vec3 emit = col * a + halo_col * glow_a;
-    // hot white-gold cores cover more; cool crimson edges stay translucent with no dark fringe
-    float cover = a * mix(0.42, 0.82, smoothstep(0.15, 0.85, heat));
+    vec3 halo_col = mix(haze_col, lk_linear(vec3(0.95, 0.22, 0.015)) * 0.85, v_haze_by);
+    vec3 emit = col * a + halo_col * (glow_a + soft_halo);
+    // higher premultiplied occlusion so layered flames occlude behind-flames instead of blowing out to white
+    float cover = a * mix(0.55, 0.92, smoothstep(0.15, 0.85, heat));
     out_color = vec4(emit, clamp(cover, 0.0, 1.0));
 }
 

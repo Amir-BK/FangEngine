@@ -87,4 +87,63 @@ pub fn run(c: &mut Check) {
     // a house just lit is closed up: from the street it is heard through its walls
     let dull = out.iter().filter(|e| e.preset == "house" && e.passes < 1000.0 && e.gain < 1.0).count();
     c.line(dull >= 1, &format!("a house newly alight is dull through its walls ({} of them)", dull));
+
+    // dying from fire: catches on ignition, never plays bitten/hit_bullet, rings player_death
+    let mut g2 = new_game();
+    g2.world.set_rich(true);
+    survival_mut(&mut g2).foes.nobody = true;
+    survival_mut(&mut g2).newcomer = false;
+    wait(&mut g2, 30);
+    let (px, py, pz) = (g2.ch.x, g2.ch.y, g2.ch.z);
+    survival_mut(&mut g2).set_fire(px, py, pz);
+    survival_mut(&mut g2).needs.health = 4.0;
+    let mut once = Once::new();
+    let mut catches = 0;
+    let mut bitten = 0;
+    let mut death = 0;
+    let mut falls = 0;
+    for _n in 0..120 {
+        frame(&mut g2, &input(0, 0));
+        let mut emitters = Vec::new();
+        sounding::sounds(&g2, &mut once, DT, &mut emitters);
+        for e in emitters.iter() {
+            if e.once == Some(0.0) {
+                if e.patch == "fire" && e.preset == "catches" {
+                    catches += 1;
+                }
+                if e.patch == "blow" && (e.preset == "bitten" || e.preset == "hit_bullet") {
+                    bitten += 1;
+                }
+                if e.patch == "voice" && e.preset == "player_death" {
+                    death += 1;
+                }
+                if e.patch == "blow" && e.preset == "falls" {
+                    falls += 1;
+                }
+            }
+        }
+        if g2.survival.as_ref().map_or(false, |s| s.dead) {
+            // let delayed sounds fire
+            for _m in 0..40 {
+                frame(&mut g2, &input(0, 0));
+                let mut em = Vec::new();
+                sounding::sounds(&g2, &mut once, DT, &mut em);
+                for e in em.iter() {
+                    if e.once == Some(0.0) {
+                        if e.patch == "blow" && (e.preset == "bitten" || e.preset == "hit_bullet") {
+                            bitten += 1;
+                        }
+                        if e.patch == "voice" && e.preset == "player_death" {
+                            death += 1;
+                        }
+                        if e.patch == "blow" && e.preset == "falls" {
+                            falls += 1;
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    c.line(catches >= 1 && bitten == 0 && death == 1 && falls == 1, &format!("dying from fire: catches {}, bitten {}, player_death {}, falls {}", catches, bitten, death, falls));
 }

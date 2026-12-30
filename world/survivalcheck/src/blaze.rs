@@ -388,6 +388,7 @@ fn who_is_in_it(c: &mut Check, g: &mut Game, s: &HouseSpec) {
     let at = (far.0, far.1, p.at[2]);
     let low = held_for(g, 60, at, &[(k, 2.4)]);
     let high = held_for(g, 60, at, &[(k, 6.4)]);
+    survival_mut(g).fires.player_burn = 0.0;
     let above = held_for(g, 60, (at.0, at.1, p.at[2] + p.high + 12.0), &[(k, 6.4)]);
     let stands = (g.ch.x - at.0).abs() < 8.0 && (g.ch.y - at.1).abs() < 8.0;
     c.line(stands && low == 0.0 && high >= 15.0, &format!("in the other corner of a room that burns: nothing while it burns at 0.3 of its height, {:.0} health in a second at 0.8", high));

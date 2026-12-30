@@ -542,6 +542,14 @@ impl SurvHud {
                 edge(gpu, l, side, deep, BLACK, 0.45 * s.blasts.dazed as f32);
             }
         }
+        if s.fires.player_burn > 0.0 && !s.dead {
+            let flick = 0.42 + 0.14 * sin(self.time * 13.0) + 0.08 * sin(self.time * 23.0);
+            let a = (s.fires.player_burn / 1.5).min(1.0) as f32 * flick;
+            let fire_col = Color::rgb(255, 88, 16);
+            edge(gpu, l, 1, deep, fire_col, a);
+            edge(gpu, l, 2, deep / 2, fire_col, a * 0.72);
+            edge(gpu, l, 3, deep / 2, fire_col, a * 0.72);
+        }
         // one that is after the player and close, out of the picture: a faint edge on its side
         if self.flash <= 0.0 && s.player.on_foot && !s.dead {
             let mut near = CLOSE_BEHIND;
@@ -1220,6 +1228,10 @@ fn aboard(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout, mut y: i32) {
             y += row_high(l);
         }
     }
+    if s.fires.player_burn > 0.0 {
+        gpu.hud_words(x, y, l.text, Color::rgb(255, 110, 30), 1.0, "On fire");
+        y += row_high(l);
+    }
     if s.needs.bleeding > 0 {
         gpu.hud_words(x, y, l.text, RED, 1.0, "Bleeding");
     }
@@ -1247,6 +1259,9 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let mut over = y - row_high(l);
     // what is wrong, in one line
     let mut wrong: Vec<String> = Vec::new();
+    if s.fires.player_burn > 0.0 {
+        wrong.push("on fire".to_string());
+    }
     if n.bleeding > 0 {
         wrong.push(if n.bleeding > 1 { format!("bleeding x{}", n.bleeding) } else { "bleeding".to_string() });
     }
@@ -1257,7 +1272,8 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         wrong.push("hungry".to_string());
     }
     if !wrong.is_empty() {
-        gpu.hud_words(x, over, l.text, WHITE, 1.0, &capital(&wrong.join(", ")));
+        let col = if s.fires.player_burn > 0.0 { Color::rgb(255, 110, 30) } else { WHITE };
+        gpu.hud_words(x, over, l.text, col, 1.0, &capital(&wrong.join(", ")));
         over -= row_high(l);
     }
     if s.sneaking || s.player.lying {

@@ -365,6 +365,107 @@ fn burning(c: &mut Check) {
     let health = survival(&g).needs.health;
     println!("      two seconds in a fire leave the player {:.0}", health);
     c.line(health < 85.0 && health > 60.0, "the player burns too");
+    let lit = survival(&g).fires.player_burn;
+    c.line(lit > 2.0, &format!("the player stays alight after stepping into fire ({:.1} s left)", lit));
+    // moving away from the petrol pool: player continues burning and loses more health
+    survival_mut(&mut g).fires.burning.clear();
+    let before_after = survival(&g).needs.health;
+    for _n in 0..90 {
+        frame(&mut g, &input(0, 0));
+    }
+    let after_burn = survival(&g).needs.health;
+    c.line(after_burn < before_after - 3.0, &format!("and keeps taking fire damage outside the flames ({:.0} -> {:.0})", before_after, after_burn));
+    // lying prone extinguishes noticeably faster (stop, drop and roll)
+    survival_mut(&mut g).fires.player_burn = worldlib::survive_fire::PLAYER_ALIGHT;
+    survival_mut(&mut g).needs.health = 100.0;
+    survival_mut(&mut g).lying = false;
+    for _n in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let standing_left = survival(&g).fires.player_burn;
+    survival_mut(&mut g).fires.player_burn = worldlib::survive_fire::PLAYER_ALIGHT;
+    survival_mut(&mut g).needs.health = 100.0;
+    survival_mut(&mut g).lying = true;
+    for _n in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let prone_left = survival(&g).fires.player_burn;
+    survival_mut(&mut g).lying = false;
+    c.line(prone_left < standing_left - 1.0, &format!("lying prone extinguishes faster ({:.1} s left vs {:.1} s standing)", prone_left, standing_left));
+    // water puts out a burning player and hisses
+    let mut sx = worldgen::island::shore_on_ray(&g.world.seed, 1.0, 0.0) - 200.0;
+    g.world.stream((sx / 1000.0).floor() as i32, 0, 2, 0);
+    while g.world.water_over(sx, 0.0) < 15.0 {
+        sx += 10.0;
+        g.world.stream((sx / 1000.0).floor() as i32, 0, 2, 0);
+    }
+    g.ch.place(sx, 0.0, 0.0);
+    g.ch.z = g.world.footing(sx, 0.0);
+    g.ch.ground(&g.world);
+    for _n in 0..30 {
+        frame(&mut g, &input(0, 0));
+    }
+    survival_mut(&mut g).fires.player_burn = worldlib::survive_fire::PLAYER_ALIGHT;
+    let mut hissed = 0;
+    for _n in 0..5 {
+        frame(&mut g, &input(0, 0));
+        hissed += seen(&g, EventKind::Hisses);
+    }
+    c.line(survival(&g).fires.player_burn == 0.0 && hissed >= 1, "water puts out a burning player with a hiss");
+    // zombie-to-zombie spread and burning zombie igniting the player on bite
+    g.teleport(px, py, 0.0);
+    for _n in 0..20 {
+        frame(&mut g, &input(0, 0));
+    }
+    let (fx, fy, fz) = (g.ch.x, g.ch.y, g.ch.z);
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).fires.burning.clear();
+    survival_mut(&mut g).fires.player_burn = 0.0;
+    survival_mut(&mut g).needs = needs::Needs::new();
+    let z1 = survival_mut(&mut g).foes.spawn(foe::WALKER, fx + 20.0, fy, fz, 0.0, Mind::Idle, false);
+    let z2 = survival_mut(&mut g).foes.spawn(foe::WALKER, fx + 35.0, fy, fz, 0.0, Mind::Idle, false);
+    for q in survival_mut(&mut g).foes.list.iter_mut() {
+        if q.id == z1 {
+            q.burn = 4.0;
+        }
+    }
+    frame(&mut g, &input(0, 0));
+    let z2_burn = survival(&g).foes.list.iter().find(|q| q.id == z2).map_or(0.0, |q| q.burn);
+    c.line(z2_burn > 1.0, &format!("a burning zombie ignites a touching zombie ({:.1} s)", z2_burn));
+    // lit campfire ignites both a touching zombie and a touching player
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).fires.player_burn = 0.0;
+    survival_mut(&mut g).craft.put_prop(worldlib::survive_craft::CraftProp { id: 0, kind: survival::craft::PROP_CAMPFIRE, x: fx + 18.0, y: fy, z: fz, yaw: 0.0, age: 0.0, hp: 1.0, on: true });
+    let zc = survival_mut(&mut g).foes.spawn(foe::WALKER, fx + 40.0, fy, fz, 0.0, Mind::Idle, false);
+    frame(&mut g, &input(0, 0));
+    let camp_z = survival(&g).foes.list.iter().find(|q| q.id == zc).map_or(0.0, |q| q.burn);
+    let camp_p = survival(&g).fires.player_burn;
+    c.line(camp_z >= 3.5 && camp_p >= 3.0, &format!("a lit campfire ignites a touching zombie ({:.1} s) and player ({:.1} s)", camp_z, camp_p));
+    // burning zombie bite ignites the player
+    survival_mut(&mut g).craft.props.clear();
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).fires.player_burn = 0.0;
+    survival_mut(&mut g).needs = needs::Needs::new();
+    let zb = survival_mut(&mut g).foes.spawn(foe::WALKER, fx + 25.0, fy, fz, 0.0, Mind::Hunt, true);
+    for q in survival_mut(&mut g).foes.list.iter_mut() {
+        if q.id == zb {
+            q.burn = 5.0;
+        }
+    }
+    let mut bite_lit = false;
+    for _n in 0..180 {
+        for q in survival_mut(&mut g).foes.list.iter_mut() {
+            if q.id == zb && q.alive() {
+                q.burn = q.burn.max(4.0);
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        if survival(&g).fires.player_burn > 0.0 {
+            bite_lit = true;
+            break;
+        }
+    }
+    c.line(bite_lit, "a burning zombie ignites the player when it bites");
 }
 
 // B at a wardrobe: one that hunts and has not seen it comes and finds nobody; one that has seen it drags the player out.
