@@ -601,7 +601,7 @@ impl Picture {
 
     // The same, with what is left or right of `sides` pressed flat on them.
     fn draw_in(&self, gpu: &mut Gpu, r: Rect, quarters: u8, give: f32, alpha: f32, clip: (i32, i32), sides: (f32, f32)) {
-        if r.w < 2 || r.h < 2 || self.tris.is_empty() || gpu.hud_room() < self.tris.len() * 3 * 7 {
+        if r.w < 2 || r.h < 2 || self.tris.is_empty() {
             return;
         }
         let odd = quarters % 2 == 1;
@@ -621,7 +621,18 @@ impl Picture {
             };
             [(x0 + q[0] * sx).max(sides.0).min(sides.1), y0 + q[1] * sy]
         };
+        // (of a portrait only the head is in the box: the rest needs no room)
+        let within = |t: &Tri| {
+            let y = [place(t.p[0])[1], place(t.p[1])[1], place(t.p[2])[1]];
+            y[0].max(y[1]).max(y[2]) >= clip.0 as f32 - 1.0 && y[0].min(y[1]).min(y[2]) <= clip.1 as f32 + 1.0
+        };
+        if gpu.hud_room() < self.tris.iter().filter(|t| within(*t)).count() * 3 * 7 {
+            return;
+        }
         for t in self.tris.iter() {
+            if !within(t) {
+                continue;
+            }
             let mut s = [Spot { at: [0.0; 2], c: [0; 4] }; 3];
             for k in 0..3 {
                 s[k] = Spot { at: place(t.p[k]), c: [t.c[k][0], t.c[k][1], t.c[k][2], a] };
