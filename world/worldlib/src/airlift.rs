@@ -12,6 +12,7 @@ use worldgen::isleroads::towns_of;
 use worldgen::outposts::{BASE, LAB, PRISON};
 use worldgen::townname::town_name;
 
+use crate::airpilot::Pilot;
 use crate::digest::Mix;
 use crate::flight::{spot, GU};
 use crate::game::Game;
@@ -101,6 +102,7 @@ pub struct Airlift {
     pub over: bool,
     pub best: u32,
     pub speed: f64, // km/h
+    pub pilot: Option<Pilot>, // he plays instead of whoever sits there
     runs: u32,
     siege: Option<(usize, usize, f64)>, // the colony, its home in the swarm, and for how long it has been quiet
     siege_in: f64,
@@ -396,6 +398,7 @@ impl Game {
             over: false,
             best: 0,
             speed: 0.0,
+            pilot: None,
             runs: 0,
             siege: None,
             siege_in: rules::SIEGE_EVERY[0],
@@ -410,7 +413,7 @@ impl Game {
 
     // The next run.
     pub(crate) fn start_airlift(&mut self) -> bool {
-        let (runs, best) = self.airlift.as_ref().map_or((0, 0), |a| (a.runs, a.best));
+        let (runs, best, auto) = self.airlift.as_ref().map_or((0, 0, false), |a| (a.runs, a.best, a.pilot.is_some()));
         let mut dice = Rng::new(self.world.seed.sh ^ runs.wrapping_mul(7919).wrapping_add(0xA1F7) | 1);
         self.swarm = None;
         self.noises.clear();
@@ -420,6 +423,7 @@ impl Game {
         };
         a.runs = runs.wrapping_add(1);
         a.best = best;
+        a.pilot = if auto { Some(Pilot::new()) } else { None };
         self.airlift = Some(a);
         if let Some(af) = { let s = self.start_place(); self.world.airfield_near(s.0, s.1) } {
             if let Some(f) = self.flight.as_mut() {
@@ -508,10 +512,19 @@ impl Game {
             Some(a) => a,
             None => return *input,
         };
-        a.pressed = input.keys & !a.held;
-        a.held = input.keys;
         a.dt = (input.dt as f64).max(0.0).min(0.1);
         let mut now = *input;
+        if let (Some(mut p), Some(f)) = (a.pilot.take(), self.flight.as_ref()) {
+            let held = match (&a.load, &self.swarm) {
+                (Some(c), Some(w)) => w.count(c.at[0] * GU, c.at[1] * GU, 3.0 * GU),
+                _ => 0,
+            };
+            now = Input::idle(input.dt);
+            now.keys = p.plays(&mut self.world, a, f, held, a.dt) | input.keys & fang::host::KEY_RESTART;
+            a.pilot = Some(p);
+        }
+        a.pressed = now.keys & !a.held;
+        a.held = now.keys;
         now.keys &= !HELD_BACK;
         if a.over {
             now.keys &= fang::host::KEY_RESTART;
