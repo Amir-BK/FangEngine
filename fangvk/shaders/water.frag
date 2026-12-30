@@ -213,6 +213,9 @@ void main() {
     float near = 1.0 - smoothstep(40.0, 200.0, dist);
     float farness = max(smoothstep(50.0, 170.0, dist), 1.0 - smoothstep(0.02, 0.09, -view.y)); // (nothing is seen through it at a glance)
     farness = mix(farness, smoothstep(50.0, 170.0, dist), falling);
+    if (lk.join.y > 0.0) { // all of it where the chunks end, however short the view is: beyond is far.frag's water
+        farness = max(farness, smoothstep(0.5 * lk.join.y, lk.join.y, length(v_rel.xz)));
+    }
     float rough_a = mix(0.5, lk_noise(p, 1.0), clamp(1.6 - 3.2 * pixel, 0.0, 1.0));
     float rough_b = mix(0.5, lk_noise(p + 5.0, 8.0), clamp(1.6 - 25.6 * pixel, 0.0, 1.0));
     float s = shore + near * (26.0 * (rough_a - 0.5) + 9.0 * (rough_b - 0.5)); // the shore distance, made uneven
@@ -414,10 +417,7 @@ void main() {
         vec3 tint = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, below));
         own = tint * falls * (1.0 - lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)))) * (1.0 - farness);
     }
-    vec3 deep_col = lk_water_albedo(0.3 + 0.7 * smoothstep(80.0, 600.0, shore));
-    if (!fresh && shore < 450.0) {
-        deep_col = mix(deep_col, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(450.0, 20.0, shore) * smoothstep(0.02, 0.25, l.y));
-    }
+    vec3 deep_col = lk_water_far(0.01 * shore, true, l);
     float crest_mod = 1.0;
     if (falling < 0.5 && lost < 0.99) {
         crest_mod = exp(0.14 * lk_wave_crest(p, runs ? 0.25 * t : t) * (1.0 - lost));

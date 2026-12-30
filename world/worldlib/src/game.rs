@@ -3017,7 +3017,7 @@ fn push_big(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, color: Color, te
     out.push(HudText { x: x, y: y, scale: scale, color: color, text: text.to_string() });
 }
 
-fn shadow() -> Color {
+pub fn shadow() -> Color {
     Color::rgb(30, 40, 60)
 }
 

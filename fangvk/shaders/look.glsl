@@ -257,6 +257,13 @@ vec3 lk_water_albedo(float t) {
 
 // The bed at the water's edge and under the shallows: wet sand with a few darker stones (linear). The wet ground beside the water is
 // drawn in this colour too, so that no line shows where one stops and the other starts.
+// The colour of water far off, `shore` units inside its shore, and by day with the bright rim of an island's water (`rim`). far.frag and water.frag
+// both take it from here: where the chunks end one goes over into the other, across the middle of a lake too, and any difference is a line there.
+vec3 lk_water_far(float shore, bool rim, vec3 l) {
+    vec3 c = lk_water_albedo(0.3 + 0.7 * smoothstep(0.8, 6.0, shore));
+    return rim ? mix(c, vec3(0.18, 0.62, 0.60) * 0.82, (1.0 - smoothstep(0.2, 5.5, shore)) * smoothstep(0.02, 0.25, l.y)) : c;
+}
+
 vec3 lk_water_bed(vec2 p, float pixel) {
     float a = lk_noise(p + 3.0, 1.0);
     float b = mix(0.5, lk_noise(p + 7.0, 16.0), clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0));

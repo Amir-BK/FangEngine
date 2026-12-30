@@ -28,7 +28,7 @@ use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
 use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TownCache, TOWN_REGION, WN};
-use worldgen::terrain::{Cache, altitude_at, has_hills, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
+use worldgen::terrain::{Cache, altitude_at, has_hills, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH, SHORE_RUN};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_with, Lake, Lobes, REGION};
 
@@ -60,7 +60,8 @@ pub const LAKE_BYTES: usize = 16;
 
 // The rolling land (Seed::rivers) has lakes of any shape and rivers. Its table is as large, but holds a field instead of the records: a byte for
 // every FIELD_TEXEL of the island, FIELD x FIELD of them round the world's middle, wherever the map is: the distance to the nearest shore, 128 at it,
-// one for FIELD_STEP units, less in the water. The shader is told by a negative v[14].x.
+// one for FIELD_STEP units, less in the water. In a lake it goes by the depth, as the chunks' does (worldgen's Fresh::depth), because the two meet in the
+// middle of lakes. The shader is told by a negative v[14].x.
 pub const FIELD: usize = 4 * LAKE_REGIONS;
 pub const FIELD_TEXEL: f64 = 328.0; // (far.frag has these too)
 pub const FIELD_STEP: f64 = 8.0;
@@ -151,19 +152,23 @@ impl IsleWater {
         let round = 12i32; // nodes round the lake's box: FIELD_REACH and more
         let w = (p.w + 2 * round) as usize;
         let h = (p.h + 2 * round) as usize;
-        let mut out = vec![0.0f32; w * h]; // to the nearest node under water
-        let mut within = vec![0.0f32; w * h]; // to the nearest dry one
+        let mut out = vec![0.0f32; w * h]; // to the nearest node under water, and 50 more; in the water by the depth
         for j in 0..h {
             for i in 0..w {
-                if p.has(p.i0 - round + i as i32, p.j0 - round + j as i32) {
-                    within[j * w + i] = 1.0e6;
-                } else {
+                if !p.has(p.i0 - round + i as i32, p.j0 - round + j as i32) {
                     out[j * w + i] = 1.0e6;
                 }
             }
         }
         IsleWater::spread(&mut out, w, h);
-        IsleWater::spread(&mut within, w, h);
+        for j in 0..(p.h as usize) {
+            for i in 0..(p.w as usize) {
+                let deep = p.wet[j * (p.w as usize) + i];
+                if deep != 0 {
+                    out[(j + round as usize) * w + i + round as usize] = 50.0 - (deep as f32) * (SHORE_RUN as f32);
+                }
+            }
+        }
         let x0 = ((p.i0 - round) as f64) * 100.0;
         let y0 = ((p.j0 - round) as f64) * 100.0;
         let t = IsleWater::texels(x0, y0, x0 + (w as f64) * 100.0, y0 + (h as f64) * 100.0);
@@ -176,7 +181,7 @@ impl IsleWater {
                 }
                 let k = (v as usize) * w + (u as usize);
                 let (fu, fv) = (u - u.floor(), v - v.floor());
-                let d = |k: usize| (out[k] - within[k] + if out[k] > 0.0 { -50.0 } else { 50.0 }) as f64;
+                let d = |k: usize| (out[k] - 50.0) as f64;
                 let s = (d(k) * (1.0 - fu) + d(k + 1) * fu) * (1.0 - fv) + (d(k + w) * (1.0 - fu) + d(k + w + 1) * fu) * fv;
                 self.lower(i, j, s);
             }

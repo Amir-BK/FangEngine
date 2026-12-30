@@ -43,7 +43,8 @@ pub struct Basin {
     pub lowered: bool, // for the sake of something dry
 }
 
-// A lake on the ground's nodes: `wet` has a byte for each node of the box from (i0, j0), w x h nodes.
+// A lake on the ground's nodes: `wet` has a byte for each node of the box from (i0, j0), w x h nodes: 0 dry, else how deep the water is there in
+// units, 1 to 255 (over deep water it may say too little, but not less than SURE).
 #[derive(Clone)]
 pub struct Pool {
     pub level: f64,
@@ -524,11 +525,13 @@ impl Basins {
         for go in 0..2 {
             let mut heap = Heap { v: Vec::new() };
             let mut seen = vec![0u8; w * h];
+            let mut ground = vec![0.0f32; w * h]; // of the nodes seen
             let mut order: Vec<(f32, u32)> = Vec::new();
             let start = ((low / n) - b0) * (PER as usize) * w + ((low % n) - a0) * (PER as usize);
             let mut top = level;
             let mut bottom = self.land[low];
             seen[start] = 1;
+            ground[start] = self.land[low];
             heap.push(self.land[low], start as u32);
             loop {
                 let (f, k) = match heap.pop() {
@@ -575,6 +578,7 @@ impl Basins {
                         continue; // the sea is outside of every hollow
                     }
                     bottom = bottom.min(g);
+                    ground[o] = g;
                     heap.push(g.max(f), o as u32);
                 }
             }
@@ -588,7 +592,8 @@ impl Basins {
             let mut nodes = 0;
             for q in 0..order.len() {
                 if order[q].0 < top {
-                    wet[order[q].1 as usize] = 1;
+                    let k = order[q].1 as usize;
+                    wet[k] = (top - ground[k]).max(1.0).min(255.0) as u8;
                     nodes += 1;
                 }
             }
