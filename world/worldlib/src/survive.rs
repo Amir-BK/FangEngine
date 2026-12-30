@@ -926,8 +926,8 @@ impl Survival {
             for (at, kind) in eco_events.calls.iter() {
                 self.event(EventKind::AnimalCall, at[0], at[1], at[2], *kind as f64);
             }
-            for (at, dmg, bleed) in eco_events.player_hits.iter() {
-                self.hurt_player_by(Blow::Animal, *dmg, *at, *bleed);
+            for h in eco_events.player_hits.iter() {
+                self.hurt_player_by(Blow::Animal, h.damage, h.at, h.bleed);
             }
             if self.wildlife.is_on() && !self.wildlife.animals.is_empty() {
                 self.foes.notice_wildlife(&mut self.wildlife.animals, dt);

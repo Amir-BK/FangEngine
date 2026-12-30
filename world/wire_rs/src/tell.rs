@@ -146,7 +146,7 @@ pub enum Tell {
     /// All the zombies near a chunk (its two numbers plus 32768, from which their places are counted) after `step`. One that is not in it is not there.
     Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },
     /// The figure has been taken away; where it is now the next Now says. `why`: 1 a zombie has caught it, 2 it was in an aircraft that has
-    /// crashed, 3 it came down too hard.
+    /// crashed, 3 it came down too hard, 4 a wolf or a boar has bitten it.
     Moved { why: u8 },
     /// From now on this is one's turn (Ask's Step has it), and one sits in that place of the vehicle of that record, or is on foot (`id` 0):
     /// then `place` is 0 got out, 1 fell off, 2 taken out, 3 jumped and in the air, 4 down again (the turn is as it was).

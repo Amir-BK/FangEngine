@@ -95,6 +95,7 @@ pub fn moved(why: u8) -> &'static str {
         1 => "A zombie got hold of you. You wake up somewhere else, with everything you had",
         2 => "The aircraft came down hard. You wake up somewhere else, with everything you had",
         3 => "You fell too hard. You wake up somewhere else, with everything you had",
+        4 => "An animal brought you down. You wake up somewhere else, with everything you had",
         _ => "You are somewhere else now",
     }
 }

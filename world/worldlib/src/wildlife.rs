@@ -25,7 +25,8 @@ pub const BOAR: u8 = fauna::BOAR;
 pub const CROW: u8 = fauna::CROW;
 
 const VIEW: f64 = 1650.0;
-const MAX_ANIMALS: usize = 96;
+const MAX_ANIMALS: usize = 96; // round one player,
+const MOST_IN_ALL: usize = 512; // and round all of them together: on a server each has an equal part of it
 const SHOT_SPOOK: f64 = 1800.0;
 const CROW_SHOT_SPOOK: f64 = 1600.0;
 const CROW_ORBIT_RANGE: f64 = 1200.0;
@@ -72,9 +73,19 @@ impl<'a> EcoContext<'a> {
     }
 }
 
+// An animal has got at a player: which (Animal::id) and whom (the number in the list that step_among was given).
+#[derive(Clone, Copy)]
+pub struct PlayerHit {
+    pub at: [f64; 3],
+    pub damage: f64,
+    pub bleed: bool,
+    pub beast: u32,
+    pub whom: usize,
+}
+
 pub struct EcoEvents {
     pub noises: Vec<([f64; 3], f64)>,
-    pub player_hits: Vec<([f64; 3], f64, bool)>,
+    pub player_hits: Vec<PlayerHit>,
     pub zombie_lures: Vec<([f64; 3], u32)>,
     pub calls: Vec<([f64; 3], u8)>,
 }
@@ -155,7 +166,9 @@ pub struct Wildlife {
     groups: Vec<GroupInfo>,
     snap: Vec<Snapshot>,
     pending_dmg: Vec<(usize, f64)>,
-    centre: (f64, f64),
+    centre: (f64, f64), // the first player,
+    eyes: Vec<(f64, f64)>, // and all of them, as of the last step
+    room: usize, // so many animals there may be while those round one player are laid out
     refresh: f64,
     next_id: u32,
     next_group: u32,
@@ -163,6 +176,16 @@ pub struct Wildlife {
 
 fn dist(x: f64, y: f64) -> f64 {
     (x * x + y * y).sqrt()
+}
+
+fn chunk_at(p: (f64, f64)) -> (i32, i32) {
+    ((p.0 / 1000.0).floor() as i32, (p.1 / 1000.0).floor() as i32)
+}
+
+// How many chunks there are from a place to a chunk, along the axis on which it is more.
+fn rings(p: (f64, f64), c: (i32, i32)) -> i32 {
+    let at = chunk_at(p);
+    (c.0 - at.0).abs().max((c.1 - at.1).abs())
 }
 
 fn unit(seed: u32) -> f32 {
@@ -218,6 +241,8 @@ impl Wildlife {
             snap: Vec::new(),
             pending_dmg: Vec::new(),
             centre: (0.0, 0.0),
+            eyes: Vec::new(),
+            room: MAX_ANIMALS,
             refresh: 0.0,
             next_id: 1,
             next_group: 1,
@@ -334,7 +359,7 @@ impl Wildlife {
         let r = fauna::def(kind).radius.max(10.0);
         let mut spawned = 0u32;
         for m in 0..(count * 3) {
-            if spawned >= count || self.animals.len() >= MAX_ANIMALS {
+            if spawned >= count || self.animals.len() >= self.room {
                 break;
             }
             let (mx, my, mz) = if spawned == 0 {
@@ -466,7 +491,7 @@ impl Wildlife {
                 None => continue,
             };
             if resident_slot_left {
-                if self.on && resident && self.animals.len() < MAX_ANIMALS {
+                if self.on && resident && self.animals.len() < self.room {
                     self.spawn_group(world, cx, cy, kind, count, x, y, z, key);
                 }
                 resident = false;
@@ -491,9 +516,20 @@ impl Wildlife {
     }
 
     pub fn step_eco(&mut self, world: &World, player: &Player, seed: u32, dt: f64, ctx: &EcoContext, loot: &mut Loot, out: &mut EcoEvents) {
-        let (x, y) = (player.x, player.y);
-        let far = dist(self.centre.0 - x, self.centre.1 - y) > 500.0;
-        self.centre = (x, y);
+        self.step_among(world, &[*player], seed, dt, ctx, loot, out);
+    }
+
+    // The same among several players, as on a server: animals live round every one of them, and each minds the player who is nearest to it.
+    pub fn step_among(&mut self, world: &World, players: &[Player], seed: u32, dt: f64, ctx: &EcoContext, loot: &mut Loot, out: &mut EcoEvents) {
+        if players.is_empty() {
+            return;
+        }
+        let far = self.eyes.len() != players.len() || self.eyes.iter().zip(players.iter()).any(|(e, p)| dist(e.0 - p.x, e.1 - p.y) > 500.0);
+        self.eyes.clear();
+        for p in players.iter() {
+            self.eyes.push((p.x, p.y));
+        }
+        self.centre = self.eyes[0];
 
         // Age depletion timers.
         if !self.depleted.is_empty() {
@@ -511,12 +547,10 @@ impl Wildlife {
         self.refresh -= dt;
         if self.refresh <= 0.0 || far {
             self.refresh = 0.4;
-            let cx = (x / 1000.0).floor() as i32;
-            let cy = (y / 1000.0).floor() as i32;
             let mut keep = 0;
             for n in 0..self.visited.len() {
                 let p = self.visited[n];
-                if (p.0 - cx).abs() <= 3 && (p.1 - cy).abs() <= 3 && world.has(p.0, p.1) {
+                if self.eyes.iter().any(|e| rings(*e, p) <= 3) && world.has(p.0, p.1) {
                     self.visited[keep] = p;
                     keep += 1;
                 }
@@ -526,13 +560,22 @@ impl Wildlife {
             for n in 0..self.animals.len() {
                 let a = self.animals[n];
                 let home = a.home_chunk;
-                if self.visited.contains(&home) || dist(a.x - x, a.y - y) < VIEW + 200.0 {
+                if self.visited.contains(&home) || self.eyes.iter().any(|e| dist(a.x - e.0, a.y - e.1) < VIEW + 200.0) {
                     self.animals[keep] = a;
                     keep += 1;
                 }
             }
             self.animals.truncate(keep);
-            if player.on_foot {
+            // (who is alone has room for all of them; of several nobody takes the animals of those who are looked after later)
+            let part = MAX_ANIMALS.min(MOST_IN_ALL / players.len());
+            for n in 0..players.len() {
+                if !players[n].on_foot {
+                    continue;
+                }
+                let e = self.eyes[n];
+                let round = self.animals.iter().filter(|a| rings(e, a.home_chunk) <= 3 || dist(a.x - e.0, a.y - e.1) < VIEW + 200.0).count();
+                self.room = self.animals.len() + part.saturating_sub(round);
+                let (cx, cy) = chunk_at(e);
                 for j in (cy - 2)..(cy + 3) {
                     for i in (cx - 2)..(cx + 3) {
                         if !self.visited.contains(&(i, j)) {
@@ -605,10 +648,23 @@ impl Wildlife {
             if !a.alive() {
                 continue;
             }
-            let d = dist(a.x - x, a.y - y);
-            if d > VIEW + 470.0 {
+            // (the nearest of those whom it can get at; if there is none, the nearest)
+            let mut whom = 0;
+            let (mut d, mut nearest) = (1.0e18, 1.0e18f64);
+            for (k, p) in players.iter().enumerate() {
+                let e = dist(a.x - p.x, a.y - p.y);
+                nearest = nearest.min(e);
+                let first = p.in_reach && !players[whom].in_reach;
+                if k == 0 || first || (e < d && p.in_reach == players[whom].in_reach) {
+                    whom = k;
+                    d = e;
+                }
+            }
+            if nearest > VIEW + 470.0 {
                 continue;
             }
+            let player = &players[whom];
+            let (x, y) = (player.x, player.y);
 
             a.attacking = (a.attacking - dt).max(0.0);
             a.feeding = (a.feeding - dt).max(0.0);
@@ -702,7 +758,7 @@ impl Wildlife {
                             out.calls.push(([a.x, a.y, a.z], WOLF));
                         }
                         if d <= def.attack_range && a.attacking <= 0.0 {
-                            out.player_hits.push(([a.x, a.y, a.z], def.damage, (unit(mix(a.seed, 71)) as f64) < def.bleed));
+                            out.player_hits.push(PlayerHit { at: [a.x, a.y, a.z], damage: def.damage, bleed: (unit(mix(a.seed, 71)) as f64) < def.bleed, beast: a.id, whom: whom });
                             a.attacking = def.attack_cooldown;
                         }
                     }
@@ -717,7 +773,7 @@ impl Wildlife {
                             out.calls.push(([a.x, a.y, a.z], BOAR));
                         }
                         if d <= def.attack_range && a.attacking <= 0.0 {
-                            out.player_hits.push(([a.x, a.y, a.z], def.damage, (unit(mix(a.seed, 73)) as f64) < def.bleed));
+                            out.player_hits.push(PlayerHit { at: [a.x, a.y, a.z], damage: def.damage, bleed: (unit(mix(a.seed, 73)) as f64) < def.bleed, beast: a.id, whom: whom });
                             a.attacking = def.attack_cooldown;
                         }
                     } else if d < p_range && same_level {

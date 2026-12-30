@@ -42,10 +42,11 @@ const VIEW: i32 = 4;
 /// The most that is built ahead in a step: chunks, and houses' plans or rooms.
 const CHUNKS_A_STEP: i32 = 4;
 const ROOMS_A_STEP: i32 = 3;
-/// Why one is carried off, as wire's Moved has it: a zombie has caught it; its aircraft has crashed; it came down too fast.
+/// Why one is carried off, as wire's Moved has it: a zombie has caught it; its aircraft has crashed; it came down too fast; an animal has bitten it.
 const CAUGHT: u8 = 1;
 const CRASHED: u8 = 2;
 const FELL: u8 = 3;
+const BITTEN: u8 = 4;
 /// Pieces of rooms that are made in a step at the most, while less than so many microseconds of it have gone by.
 const ROOMS_MOST: u32 = 40;
 const MAKES_FOR: u128 = 14000;
@@ -669,7 +670,8 @@ impl Island {
             Some(feet) => {
                 let s = feet.seen();
                 let here = Place { x: s.x, y: s.y, z: s.z };
-                let near = self.horde.nearest(&here);
+                let (foes, beasts) = (self.horde.nearest(&here), self.fauna.nearest(&here));
+                let near = if beasts < foes { beasts } else { foes };
                 match if at < self.players.len() { self.players[at].left } else { None } {
                     Some(was) if gap(&was, &here) < near => gap(&was, &here),
                     _ => near,
@@ -1106,13 +1108,18 @@ impl Island {
         }
     }
 
-    /// Those whom a zombie has caught in this step are looked for a spot, and no zombie is after them any more.
+    /// Those whom a zombie has caught or an animal has bitten in this step are looked for a spot, and no zombie is after them any more.
     #[unconfined]
     fn take_away(&mut self, now: u64) {
         let mut caught: Vec<u16> = Vec::new();
         std::mem::swap(&mut caught, &mut self.horde.standin.caught);
         for &who in caught.iter() {
             self.carried_off(who, CAUGHT, now);
+        }
+        let mut bitten: Vec<u16> = Vec::new();
+        std::mem::swap(&mut bitten, &mut self.fauna.bitten);
+        for &who in bitten.iter() {
+            self.carried_off(who, BITTEN, now);
         }
     }
 
@@ -1721,7 +1728,7 @@ impl Island {
         }
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &mut self.rides, &self.home, now);
-        self.fauna.step(&self.world, &self.players, &mut self.horde);
+        self.fauna.step(&self.world, &self.players, &self.rides, &mut self.horde);
         self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));
