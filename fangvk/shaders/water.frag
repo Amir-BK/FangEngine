@@ -92,16 +92,15 @@ float run_streaks(vec2 q, vec2 way, float pixel) {
     return mix(0.5, 0.5 + (sum * 0.2 - 0.5) * 1.9, clamp(1.6 - 9.0 * pixel, 0.0, 1.0));
 }
 
-// The sheet of a fall: accelerating dual-speed vertical ridged whitewater chutes with stretched foam texture and lateral rib gradient.
-// Uses sign-matched dominant-axis projection scaled by max(|way.x|, |way.y|) so huge world coords never amplify per-triangle jitter while keeping 45° spacing uniform.
+// The sheet of a fall: dual-speed vertical ridged whitewater chutes with stretched foam texture and lateral rib gradient.
+// IMPORTANT: scroll speed must NOT be multiplied by spatially-varying `white`, or time skews the noise into chevron moire.
 // Returns vec2(foam_amount, rib_slope).
 vec2 fall_threads(vec2 p, vec2 way, float h, float t, float white, float pixel) {
-    float dom = max(max(abs(way.x), abs(way.y)), 0.7071);
-    float u = (abs(way.x) > abs(way.y) ? (p.y * (way.x >= 0.0 ? 1.0 : -1.0)) : (-p.x * (way.y >= 0.0 ? 1.0 : -1.0))) / dom;
+    // Use the dominant world axis, neither dot(p, perp(way)) nor divided by a part of `way`, so huge world coordinates never magnify tiny per-triangle flow changes.
+    float u = abs(way.x) > abs(way.y) ? p.y : p.x;
     float st = mod(t, 1024.0);
-    float accel = 1.0 + 0.55 * clamp(white, 0.0, 1.0);
-    float d1 = h * 0.85 + st * 2.9 * accel;
-    float d2 = h * 1.55 + st * 4.5 * accel;
+    float d1 = h * 0.85 + st * 3.6;
+    float d2 = h * 1.55 + st * 5.6;
     float uw = u + 0.16 * (lk_noise(vec2(u * 1.6, d1 * 0.42), 1.0) - 0.5);
     float jets = lk_noise(vec2(uw * 2.2 + 0.37, d1 * 0.22), 1.0);
     float n1 = lk_noise(vec2(uw * 5.6, d1 * 0.65 + 7.0), 1.0);
