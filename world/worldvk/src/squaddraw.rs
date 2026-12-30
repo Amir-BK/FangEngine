@@ -391,7 +391,7 @@ fn pointer(gpu: &mut Gpu, _game: &Game, q: &Squad, u: f32, text: i32) {
 
 fn brief(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
     let (w, h) = (gpu.width(), gpu.height());
-    let (wide, high) = ((620.0 * u) as i32, (404.0 * u) as i32);
+    let (wide, high) = ((620.0 * u) as i32, (428.0 * u) as i32);
     let (x, mut y) = ((w - wide) / 2, (h - high) / 2);
     gpu.hud_panel(x, y, wide, high, PLATE, 0.86);
     let pad = (28.0 * u) as i32;
