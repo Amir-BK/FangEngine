@@ -26,6 +26,7 @@ pub mod npc;
 pub mod npcaim;
 pub mod npcio;
 pub mod npcmind;
+pub mod airlift; // the rules of Airlift
 pub mod royale;
 pub mod rush;
 pub mod senses;

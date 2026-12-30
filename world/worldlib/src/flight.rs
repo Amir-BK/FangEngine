@@ -522,6 +522,9 @@ pub struct Flight {
     blown: [bool; 2],   // a wreck that has gone up (survival's blast)
     wrecks: [SkinMesh; 2],             // how they look then
     pub ploughs: [Option<Ploughs>; 2], // what has struck something, until there is a new one
+    pub dry: bool,      // the tank is empty (airlift.rs): the helicopter comes down, and does not rise again,
+    pub hangs: bool,    // and something hangs under it: the chase camera looks down on that
+    over: f32,          // how far it does so by now, 0 to 1
     pub goes_on: bool,  // in survival what strikes something goes on through it
     looks_in: f32,      // seconds until it is seen again to where the two belong
     pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
@@ -548,6 +551,9 @@ impl Flight {
         Flight {
             wrecks: [broken::plane(&an2.body), broken::helicopter(&heli_mesh)],
             ploughs: [None; 2],
+            dry: false,
+            hangs: false,
+            over: 0.0,
             goes_on: false,
             an2: an2,
             heli_mesh: heli_mesh,
@@ -904,6 +910,26 @@ impl Flight {
         self.stick = VirtualStick::new();
     }
 
+    // A new helicopter at a place (game units; the ground there in metres), with the player in it (airlift.rs).
+    pub(crate) fn stand_at(&mut self, p: (f64, f64), heading: f32, ground: f32) {
+        self.aboard = false;
+        if !self.rotor {
+            self.swap();
+        }
+        let k = self.rotor as usize;
+        self.adrift[k] = false;
+        self.wrecked[k] = 0.0;
+        self.blown[k] = false;
+        self.ploughs[k] = None;
+        self.jump = -1.0;
+        self.near_valid = false;
+        self.rebase_at(p.0, p.1);
+        self.plane = stood_on(p, heading, true, ground).0;
+        self.placed = true;
+        self.dry = false;
+        self.board();
+    }
+
     // Can the player step out now (on the ground, stopped)?
     pub fn can_leave(&self) -> bool {
         let rd = self.plane.readouts();
@@ -987,13 +1013,15 @@ impl Flight {
                 let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
                 let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
                 let coll = axis(k.throttle_up, k.throttle_down);
+                // (with the line out the hover goes slowly: one aims with the hook)
+                let (pitch, roll) = if self.hangs && self.ctl.assist { (0.55 * pitch, 0.55 * roll) } else { (pitch, roll) };
                 let hc = HeliControls {
                     pitch: pitch,
                     roll: roll,
                     yaw: k.rudder,
-                    collective: coll,
-                    trim_notches: k.notches,
-                    auto_hover: self.ctl.assist,
+                    collective: if self.dry { -1.0 } else { coll },
+                    trim_notches: if self.dry { 0 } else { k.notches },
+                    auto_hover: self.ctl.assist || self.dry, // (it comes down gently, whatever one was doing)
                 };
                 self.plane.step_helicopter(dt, &hc, &g);
             } else {
@@ -1039,6 +1067,13 @@ impl Flight {
             self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + side * 2.8;
         }
         self.tgt = tgt;
+        // (with the line out: from higher up, and down on its end; on the way with a crate one looks ahead again)
+        self.over += ((if self.hangs { 1.0 } else { 0.0 }) - self.over) * (2.0 * input.dt).min(1.0);
+        if self.rotor && self.cam_kind == CameraKind::Chase && self.over > 0.001 {
+            let slow = clamp(1.6 - (self.plane.vel.x * self.plane.vel.x + self.plane.vel.z * self.plane.vel.z).sqrt() / 9.0, 0.0, 1.0);
+            self.eye = self.eye + Vec3::new(0.0, 9.0 * self.over * slow, 0.0);
+            self.tgt = self.tgt.lerp(self.plane.drawn_pos() - Vec3::new(0.0, 14.0, 0.0), self.over * slow);
+        }
         self.up = up;
         self.freelook(input, mouse_scale);
     }

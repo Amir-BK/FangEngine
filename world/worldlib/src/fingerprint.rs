@@ -375,6 +375,12 @@ impl Game {
         if let Some(r) = &self.rush {
             r.mix(&mut m);
         }
+        if let Some(a) = &self.airlift {
+            a.mix(&mut m);
+        }
+        if let Some(w) = &self.swarm {
+            w.mix(&mut m);
+        }
         out[11] = m.get();
         out[12] = chunks(self);
         out[13] = doors(self);

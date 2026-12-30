@@ -76,6 +76,7 @@ mod stagedraw; // the parachute
 mod skyscene; // made-up aircraft and jumpers, for pictures (FANG_SKY)
 mod seascene; // and made-up boats (FANG_SHORE)
 mod blastdraw; // what one sees of what goes up: flash, fire, dust, smoke, what flies, the way a thing is thrown
+mod swarmdraw; // Airlift's swarm, the dead as seen from the air
 mod shotdraw; // and of a shot: its streak, the glow and the light of its flash
 mod blazedraw; // fire that goes from thing to thing: flames, smoke, its light and sparks
 mod cardraw;
@@ -100,6 +101,7 @@ mod snowmap; // persistent toroidal snow deformation map (512x512 RGBA8)
 mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod rushdraw; // Onslaught's
+mod airliftdraw; // and Airlift's
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
@@ -678,6 +680,7 @@ struct Scene {
     // the crowd (onslaught mode)
     stand_ins: Vec<worldlib::onslaught::Figure>, // the zombies of a picture's scene (skyscene.rs)
     horde_ready: bool,
+    swarm: swarmdraw::SwarmDraw,
     horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
@@ -761,6 +764,7 @@ impl Scene {
             camera: camera,
             stand_ins: Vec::new(),
             horde_ready: false,
+            swarm: swarmdraw::SwarmDraw::new(),
             horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
@@ -860,6 +864,7 @@ impl Scene {
             markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
         }
         if !screen.map.open {
+            airliftdraw::marks(gpu, game, &self.camera);
             self.npcs.hud(gpu, game, &self.camera); // and what people say
         }
     }
@@ -1291,8 +1296,14 @@ impl Scene {
                 }
             }
         }
+        airliftdraw::world(gpu, game, &self.camera, &mut self.skin_verts);
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
+        }
+        self.swarm.try_it(game, env_number("FANG_SWARM")); // a swarm without the mode, for a look at it
+        if game.swarm.is_some() {
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            self.swarm.draw(gpu, game, &cull);
         }
         self.held.draw(gpu, game);
         self.clutter.draw(gpu, game);
@@ -1750,8 +1761,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if from_launcher && mode == settings::GameMode::Onslaught {
         game.enable_rush();
     }
+    // Airlift (worldlib's airlift.rs): survival's world from a helicopter
+    if from_launcher && mode == settings::GameMode::Airlift && !game.enable_airlift() {
+        eprintln!("worldvk: airlift: this island has too few places for colonies");
+    }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
-    if game.cars.is_some() && game.rush.is_none() && settings::full("FANG_BIKES", false) {
+    if game.cars.is_some() && game.rush.is_none() && game.airlift.is_none() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
     }
     let missing = game.lay_test_map();
@@ -2961,9 +2976,6 @@ fn open_session(
         console.start(&mut game, &mut scene.day, gpu.look_on());
     }
     let mut muted_buttons: u8 = 0; // the same after a report
-    if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
-        console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
-    }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
             "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={} decay={}",

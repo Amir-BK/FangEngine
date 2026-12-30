@@ -202,6 +202,10 @@ impl SurvHud {
         };
         let l = Layout::new(gpu.width(), gpu.height());
         let base = l.h - (PROMPT * l.u) as i32;
+        if let Some(a) = &game.airlift {
+            crate::airliftdraw::draw(gpu, game, a, map);
+            return;
+        }
         if let Some(r) = &game.rush {
             // Onslaught has a screen of its own
             if !map {
