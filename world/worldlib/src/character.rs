@@ -190,13 +190,14 @@ struct PoseCache {
     motion_survival: bool,
     motion_lean: f32,
     motion_roll: f32,
+    motion_indoors: f32,
     motion_dead: bool,
     arms: Overlay,
 }
 
 impl PoseCache {
     fn empty() -> PoseCache {
-        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_dead: false, arms: Overlay::none() }
+        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_indoors: 0.0, motion_dead: false, arms: Overlay::none() }
     }
 }
 
@@ -1264,6 +1265,7 @@ impl Character {
             && self.pose_cache.motion_survival == self.motion.survival
             && self.pose_cache.motion_lean == self.motion.lean
             && self.pose_cache.motion_roll == self.motion.roll
+            && self.pose_cache.motion_indoors == self.motion.indoors
             && self.pose_cache.motion_dead == self.motion.dead
             && same_overlay(&self.pose_cache.arms, &self.arms)
         {
@@ -1290,11 +1292,23 @@ impl Character {
             if self.crouch > 0.0 {
                 self.apply_stealth(&mut p);
             }
-            if self.arms.on && !matches!(self.vault.active.map(|v| v.kind), Some(crate::vault::VaultKind::High)) {
-                reach::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
+            self.apply_jump_body(&mut p);
+            let hide_for_vault = match self.vault.active.map(|v| v.kind) {
+                Some(crate::vault::VaultKind::High) => true,
+                Some(crate::vault::VaultKind::Hurdle) | Some(crate::vault::VaultKind::Window) => self.arms.two,
+                None => false,
+            };
+            if self.arms.on && !hide_for_vault {
+                let mut arms_eff = self.arms;
+                if self.vaulting() {
+                    arms_eff.lw = 0.0;
+                    arms_eff.left = None;
+                    arms_eff.two = false;
+                }
+                reach::pose_arms(&self.skel, &mut p, &arms_eff, [0.0; 2]);
             }
             self.apply_land_compression(&mut p);
-            self.apply_jump_vault(&mut p);
+            self.apply_vault_pose(&mut p);
             if self.hang > 0.0 {
                 self.hang_pose(&mut p);
             }
@@ -1343,6 +1357,7 @@ impl Character {
                 motion_survival: self.motion.survival,
                 motion_lean: self.motion.lean,
                 motion_roll: self.motion.roll,
+                motion_indoors: self.motion.indoors,
                 motion_dead: self.motion.dead,
                 arms: self.arms,
             };

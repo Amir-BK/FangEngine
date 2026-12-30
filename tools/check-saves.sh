@@ -171,9 +171,9 @@ sky() {
 before() {
   local port=$((BASE + 45)) d=$T/before ok=1 kept=tools/fixtures/save6-vehicles
   mkdir "$d"
-  $N restamp $kept.bin "$d/world" && cp $kept.kept "$d/kept" || return 1
+  $N restamp $kept.bin "$d/world" && mv "$d/world.was" "$d/was" && cp $kept.kept "$d/kept" || return 1
   serve $port "$d" || return 1
-  timeout 60 $N wheels back ws://127.0.0.1:$port/ sesame "$d/kept" $kept.was || ok=0
+  timeout 60 $N wheels back ws://127.0.0.1:$port/ sesame "$d/kept" "$d/was" || ok=0
   finish
   grep -q "2 of 2 vehicles, .* from" "$d/log" || ok=0
   if [ $ok = 1 ]; then echo "PASS a save of format 6 of the server before the aircraft: its car and its bicycle are where they were"
