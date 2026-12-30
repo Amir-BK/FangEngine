@@ -115,6 +115,7 @@ pub struct Swarm {
     pub homes: Vec<Home>,
     pub walls: Vec<Wall>,
     pub seen: Vec<Seen>, // who is about, near enough to the eye to be there at all
+    pub time: f64,       // seconds it has run
     seed: u32,
     who: Vec<Who>,
     taken: Vec<Vec<bool>>, // of each home: which of its own are about
@@ -177,7 +178,7 @@ fn in_wall(walls: &[Wall], x: f64, y: f64) -> bool {
 
 impl Swarm {
     pub fn new(seed: u32, homes: Vec<Home>, walls: Vec<Wall>) -> Swarm {
-        Swarm { homes: homes, walls: walls, seen: Vec::new(), seed: seed, who: Vec::new(), taken: Vec::new(), live: Vec::new(), cursor: Vec::new(), turn: 0, at: vec![NO_PATCH; RING * RING], patches: Vec::new(), mapped: 0, counts: vec![0; COUNTS], pressed: Vec::new(), found: Vec::new(), steps: 0 }
+        Swarm { homes: homes, walls: walls, seen: Vec::new(), time: 0.0, seed: seed, who: Vec::new(), taken: Vec::new(), live: Vec::new(), cursor: Vec::new(), turn: 0, at: vec![NO_PATCH; RING * RING], patches: Vec::new(), mapped: 0, counts: vec![0; COUNTS], pressed: Vec::new(), found: Vec::new(), steps: 0 }
     }
 
     fn held(&self, cx: i32, cy: i32) -> u32 {
@@ -559,6 +560,7 @@ impl Swarm {
 
     // One frame. `eye`: the helicopter; who lives far from it need not be there.
     pub fn step(&mut self, world: &World, dt: f64, eye: [f64; 3], noises: &[Noise]) {
+        self.time += dt;
         let dt = dt as f32;
         self.steps = self.steps.wrapping_add(1);
         self.mapped = 0;
@@ -581,7 +583,8 @@ impl Swarm {
         self.pressed.resize(self.walls.len(), 0);
         let turn = self.steps % SLICES;
         for i in 0..n {
-            if (i as u32) % SLICES == turn && self.who[i].mode != LEAVING {
+            // (by its number, not its place in the list, which goes by what was loaded when)
+            if self.seen[i].look % SLICES == turn && self.who[i].mode != LEAVING {
                 self.choose(i, noises, dt * (SLICES as f32), spread);
                 self.push_apart(i);
             }
