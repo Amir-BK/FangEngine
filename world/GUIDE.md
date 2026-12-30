@@ -11,7 +11,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 - [The generator](#the-generator), [towns](#organic-towns), [walk-in houses](#walk-in-houses)
 - [Flying, the far view, the look, weather, the console](#flying-an-an-2-airfields-and-a-far-view)
 - [Cars](#driving-cars-at-the-kerb), [bicycles](#bicycles), [gamepad](#gamepad)
-- [Survival](#survival), [Onslaught](#onslaught)
+- [Survival](#survival), [Onslaught](#onslaught), [Airlift](#airlift)
 
 ## Starting it
 
@@ -20,7 +20,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 | `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, render scale (less is faster on a large screen), volume, sensitivity, graphics |
 | `tools\survive.cmd` | straight into survival |
 | `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
-| `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; beside a helicopter, in survival |
+| `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; supplies between colonies by helicopter |
 | `tools\world.cmd`, `tools\drive.cmd`, `tools\onslaught.cmd` | the world without survival; towns to drive in; the zombie horde |
 | `tools\testmap.cmd` | every vehicle and item on a small island |
 | `tools\web.cmd` | the browser build, served to this machine |
@@ -122,6 +122,21 @@ ones. The grid towns of the original are still in the code, for the checks that 
   cached (a town as large as the grid's was, which all are now, up to 12 ms); the software renderer walked through a town of the smaller kind at
   about 256 frames/s against 300 in a grid town.
 - A scripted run with a horde on the curved streets gives the same final frame in the dev, -O3, proved and `rustc` builds.
+
+## Airlift
+
+In the launcher, `tools\airlift.cmd`, or `airlift` in the console (F1). You fly a helicopter between eight colonies: airfields, and bases, prisons and laboratories behind walls, one of them across the water.
+Their stores run down, and a colony without any is lost. With half of them lost, or no helicopter left (two are spare), it is over; **Enter** flies again.
+
+- **A job.** Land at a colony, or hover low and slowly in it, and take one of its jobs with **1**, **2** or **3**: bring a crate to another colony, fetch one from a town, or lead the dead away from
+  walls. **4** gives it up. The way is marked, and drawn on the map (**M**) with the circle that the tank reaches.
+- **Fuel** (at the top) goes faster with a crate on the line. Every colony fills the tank while you stand in it, from its own store of fuel; a crate of fuel fills that. With an empty tank you come down where you are.
+- **The hook.** **R** lets 20 m of line out and takes it in. Bring the hook to the crate slowly and it takes it; the small plan beside the middle shows where the crate is, seen from above. **B** hovers.
+  A crate swings when you fly hard, and breaks when it comes down faster than 7 m/s. Set it down inside the walls; **Space** lets go.
+- **The dead** come to the rotor when you are low, and fill some towns by the thousand. A crate with a crowd round it cannot be lifted, and on the ground among them they pull you out. Lead them away: they
+  follow you, and go rather to a siren (**T**), which howls for a minute.
+
+How it works: [docs/design/airlift.md](../docs/design/airlift.md).
 
 ## Onslaught
 
@@ -388,9 +403,7 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](../docs/design/modes.md)).
 Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
-Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
-Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
-Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+Three rifles turn up in houses: the Mosin-Nagant (bolt action), the M1 Garand (semi-automatic) and the Winchester (lever action). **R** loads, the right mouse button held aims, the left one fires once per click.
 
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
 things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.

@@ -70,7 +70,7 @@ impl GameMode {
         match self {
             GameMode::Survival => "Hordes, brutes, supply crates, a pack every night",
             GameMode::Hardcore => "Slow and quiet: they come for what they see and hear",
-            GameMode::Airlift => "Survival beside an aircraft with rifles and ammo",
+            GameMode::Airlift => "Fly supplies between walled colonies on little fuel",
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
             GameMode::Onslaught => "A gun, cards at every level, and a horde that breaks houses",

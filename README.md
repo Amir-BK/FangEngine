@@ -617,9 +617,8 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](docs/design/modes.md)).
 Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
-Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
-Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
-Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+Run `tools\airlift.cmd`, or pick Airlift in the launcher, to fly supplies between walled colonies ([world/GUIDE.md](world/GUIDE.md#airlift)).
+Three rifles turn up in houses: the Mosin-Nagant (bolt action), the M1 Garand (semi-automatic) and the Winchester (lever action). **R** loads, the right mouse button held aims, the left one fires once per click.
 
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
 things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.

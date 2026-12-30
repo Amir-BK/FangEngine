@@ -588,6 +588,35 @@ impl MapView {
                 boat_mark(gpu, &v, at);
             }
         }
+        // Airlift: how far the tank goes, the way of the job, and the colonies (airliftdraw.rs has the rest)
+        if let (Some(a), Some(f)) = (&game.airlift, &game.flight) {
+            let (px, py, _pz) = f.pos_game();
+            let mut tris: Vec<CachedTri> = Vec::new();
+            let mut buf = TriBuf { verts: &mut tris, room: gpu.hud_room(), truncated: false };
+            ring(&mut buf, &v, [px, py, survival::airlift::reach(a.fuel, a.weight()) * METRE], 1.6 * u, WHITE);
+            if let Some((p, _what)) = a.goal() {
+                strip(&mut buf, &v, &Strip { x0: px, y0: py, x1: p.x, y1: p.y, hw: 0.0, kind: ROAD_RUNWAY }, 1.6 * u, WHITE);
+                ring(&mut buf, &v, [p.x, p.y, 9.0 * u as f64 / v.per], 2.0 * u, WHITE);
+            }
+            for i in 0..a.pads.len() {
+                let (c, x, y) = (&a.colonies[i], v.sx(a.pads[i].x), v.sy(a.pads[i].y));
+                let r = 4.0 * u;
+                v.fill(&mut buf, x - r - u, y - r - u, x + r + u, y + r + u, BACK);
+                v.fill(&mut buf, x - r, y - r, x + r, y + r, if c.lost { LINE } else if c.siege || c.stores < 0.25 { crate::ink::RED } else { WHITE });
+            }
+            for i in 0..tris.len() {
+                gpu.hud_triangle(tris[i].at, tris[i].color);
+            }
+            for i in 0..a.pads.len() {
+                let (x, y) = (v.sx(a.pads[i].x) as i32, v.sy(a.pads[i].y) as i32);
+                let w = gpu.hud_words_width(v.text, &a.colonies[i].name);
+                if x > v.x0 && x < v.x0 + v.side && y > v.y0 && y < v.y0 + v.side - 14 * v.text {
+                    let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
+                    gpu.hud_panel(lx - 2 * v.text, y + (6.0 * u) as i32, w + 4 * v.text, 10 * v.text, BACK, 0.7);
+                    gpu.hud_words(lx, y + (6.0 * u) as i32 + 2 * v.text, v.text, WHITE, 1.0, &a.colonies[i].name);
+                }
+            }
+        }
         // a round: the circle as it is, and the one it closes to (royale.rs)
         if let Some(r) = game.round() {
             let mut tris: Vec<CachedTri> = Vec::new();

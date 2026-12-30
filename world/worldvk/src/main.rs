@@ -100,6 +100,7 @@ mod snowmap; // persistent toroidal snow deformation map (512x512 RGBA8)
 mod snowmesh; // camera-centered 3D displaced snow blanket
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod rushdraw; // Onslaught's
+mod airliftdraw; // and Airlift's
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sockdraw; // the windsocks, which move
@@ -860,6 +861,7 @@ impl Scene {
             markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
         }
         if !screen.map.open {
+            airliftdraw::marks(gpu, game, &self.camera);
             self.npcs.hud(gpu, game, &self.camera); // and what people say
         }
     }
@@ -1291,6 +1293,7 @@ impl Scene {
                 }
             }
         }
+        airliftdraw::world(gpu, game, &self.camera, &mut self.skin_verts);
         if game.onslaught.on || game.survival.is_some() || game.mob.is_some() || !self.stand_ins.is_empty() {
             self.draw_horde(gpu, game);
         }
@@ -1750,8 +1753,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if from_launcher && mode == settings::GameMode::Onslaught {
         game.enable_rush();
     }
+    // Airlift (worldlib's airlift.rs): survival's world from a helicopter
+    if from_launcher && mode == settings::GameMode::Airlift && !game.enable_airlift() {
+        eprintln!("worldvk: airlift: this island has too few places for colonies");
+    }
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
-    if game.cars.is_some() && game.rush.is_none() && settings::full("FANG_BIKES", false) {
+    if game.cars.is_some() && game.rush.is_none() && game.airlift.is_none() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
     }
     let missing = game.lay_test_map();
@@ -2957,9 +2964,6 @@ fn open_session(
         console.start(&mut game, &mut scene.day, gpu.look_on());
     }
     let mut muted_buttons: u8 = 0; // the same after a report
-    if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
-        console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
-    }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
             "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={} decay={}",

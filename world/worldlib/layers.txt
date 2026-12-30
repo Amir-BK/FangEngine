@@ -26,7 +26,7 @@ character clothes lying motion ragdoll reach rig stance strikes vault
 
 # What one drives, rides, sails, flies and falls from, alone or in a shared world.
 layer vehicles
-bikepose bikes boats boatshown cardrive cars convoy crashing fleet fleetair fleetboat flight ride skydive skypose traffic
+bikepose bikes boats boatshown cardrive cars convoy crashing fleet fleetair fleetboat flight hook ride skydive skypose traffic
 
 # The survival game's rules: what one carries, zombies, people who are not players, loot. The step on foot is here because it asks what lies in the houses.
 layer survival
@@ -38,7 +38,7 @@ survive_timber survive_warn survive_window survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.
 layer game
-afar airdrop blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
+afar airdrop airlift blazeshow commands company editfile editor editor_rooms fingerprint flightkeys flightshown game invshared keep led markers mob npcshow padkeys pointed pointer
 pointer_rooms royale rush shared slung sounding stage survive_sounds testmap weather_sounds wordsbreak
 
 # Links that go up, still to be undone.

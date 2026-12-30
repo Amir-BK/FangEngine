@@ -369,6 +369,27 @@ impl Console {
                 }
                 return true;
             }
+            "airlift" => {
+                if game.led.is_some() || game.rush.is_some() || game.royale.is_some() {
+                    self.say("not in this way to play");
+                    return false;
+                }
+                if !game.enable_airlift() {
+                    self.say("this island has too few places for colonies (it needs its roads and airfields)");
+                    return false;
+                }
+                // `airlift deliver`, `fetch` or `relieve`: with such a job already (for checks and pictures)
+                let kind = match arg {
+                    "deliver" => Some(survival::airlift::Kind::Deliver),
+                    "fetch" => Some(survival::airlift::Kind::Fetch),
+                    "relieve" => Some(survival::airlift::Kind::Relieve),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let _ = game.airlift_take(k);
+                }
+                return true;
+            }
             "map" => {
                 self.map_toggle = true;
                 return true;

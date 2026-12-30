@@ -68,6 +68,7 @@ mod ragged;
 mod rounds;
 mod ruinlook;
 mod royale;
+mod airlift;
 mod rush;
 mod sea;
 mod sight;
@@ -173,6 +174,7 @@ fn main() {
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
+    if part("airlift") { airlift::run(&mut c); }
     if part("rush") { rush::run(&mut c); }
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }

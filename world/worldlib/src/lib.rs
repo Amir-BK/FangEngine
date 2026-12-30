@@ -183,6 +183,8 @@ pub mod upkeep; // how well a building of the richer look has been looked after
 pub mod roomlight; // by which windows and doors daylight gets into the rooms near the camera
 pub mod roompaint; // what rooms are papered, painted and laid with
 pub mod royale; // a round of last one standing, alone against bots
+pub mod airlift; // Airlift: supplies between the colonies by helicopter
+pub mod hook; // the line under a helicopter, and the crate on it
 pub mod rush; // Onslaught: a run of it, on survival's body and world
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
