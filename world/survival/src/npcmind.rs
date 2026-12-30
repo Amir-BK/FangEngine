@@ -448,7 +448,9 @@ impl Script {
             _ => {}
         }
         // hurt, or shot at, by nobody it knows of; or a noise
-        if (v.struck < 0.3 || v.passed < 0.3) && self.mood != Mood::Wonder {
+        let in_gas = v.zone.on && v.zone.outside;
+        let zone_urgent = v.zone.on && (v.zone.outside || (v.zone.next_outside && v.zone.next_left < 20.0));
+        if (v.struck < 0.3 || v.passed < 0.3) && self.mood != Mood::Wonder && (!in_gas || self.t < 0.6) {
             self.to(Mood::Wonder);
             return;
         }
@@ -462,10 +464,10 @@ impl Script {
             self.to(Mood::Day);
         }
         let n = v.noises[0];
-        if self.mood == Mood::Day && n.age < 0.2 && self.t > 1.5 && (n.loud > 600.0 || n.distance < 420.0) {
+        if !zone_urgent && self.mood == Mood::Day && n.age < 0.2 && self.t > 1.5 && (n.loud > 600.0 || n.distance < 420.0) {
             self.to(Mood::Wonder);
         }
-        if self.mood == Mood::Wonder && self.t > 1.5 + 2.5 * self.skill.caution as f32 {
+        if self.mood == Mood::Wonder && (in_gas && (v.struck >= 0.3 && v.passed >= 0.3 || self.t > 0.6) || self.t > 1.5 + 2.5 * self.skill.caution as f32) {
             self.to(Mood::Day);
         }
     }
@@ -553,6 +555,9 @@ impl Script {
         self.plan = (p.what, p.id);
         c.goal = k as u8;
         if v.way.what != p.what || v.way.id != p.id {
+            if p.what == ZONE && v.zone.outside {
+                self.walks(v, v.zone.bearing, c);
+            }
             return false; // (the way is known from the next step on)
         }
         if v.way.there {
@@ -563,6 +568,10 @@ impl Script {
             return true;
         }
         if !v.way.on {
+            if p.what == ZONE {
+                self.walks(v, v.zone.bearing, c);
+                return false;
+            }
             if self.lost.len() >= GIVEN_UP {
                 self.lost.remove(0);
             }
@@ -574,9 +583,14 @@ impl Script {
         false
     }
 
+    fn edge_in(v: &View) -> bool {
+        v.zone.on && !v.zone.outside && (v.zone.distance > (v.zone.radius - 250.0).max(v.zone.radius * 0.85) || (v.zone.next_outside && v.zone.next_left <= 0.0))
+    }
+
     fn day(&mut self, v: &View, c: &mut Controls) {
+        let in_gas = v.zone.on && v.zone.outside;
         // what cannot wait: wounds, then hunger, then the magazine
-        if v.me.bandages > 0 && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) {
+        if v.me.bandages > 0 && (!in_gas && (v.me.bleeding > 0 || v.me.health < self.skill.heal as f32) || in_gas && (v.me.health < 35.0 || v.me.bleeding >= 2)) {
             c.hand = Hand::Bandage;
             c.sneak = true;
             c.goal = STAY;
@@ -604,7 +618,13 @@ impl Script {
         let k = match self.chooses(v, None) {
             Some(k) => k,
             None => {
-                self.looks_about(v, c);
+                if in_gas {
+                    self.walks(v, v.zone.bearing, c);
+                    self.face(v, v.zone.bearing, 0.8, c);
+                    c.sprint = v.me.stamina > 20.0;
+                } else {
+                    self.looks_about(v, c);
+                }
                 return;
             }
         };
@@ -617,10 +637,11 @@ impl Script {
             return;
         }
         if c.ahead != 0.0 || c.aside != 0.0 {
-            self.face(v, v.way.bearing, 0.4, c);
+            let aim = if v.way.on && v.way.what == p.what && v.way.id == p.id { v.way.bearing } else { v.zone.bearing };
+            self.face(v, aim, 0.4, c);
             // quietly past zombies that have not noticed it; and nobody dawdles outside of the circle, or far behind the leader
             let evade = p.what == AWAY && self.siege_risk(v);
-            let hurry = evade || p.what == ZONE && (v.zone.outside || p.side != 0) || p.what == LEADER && p.distance > 450.0;
+            let hurry = evade || p.what == ZONE && (v.zone.outside || v.zone.shrinks > 0.0 || p.side != 0) || p.what == LEADER && p.distance > 450.0;
             c.sprint = hurry && v.me.stamina > 20.0;
             if !hurry && self.skill.caution > 0.3 {
                 let z_far = if v.gunfire > 1.5 { 550.0 } else { 420.0 };
@@ -644,9 +665,13 @@ impl Script {
         let mut most = -1.0e9;
         let lead = if from.is_none() { self.place(v, LEADER).map(|k| v.places[k]) } else { None };
         let evade = from.is_none() && self.siege_risk(v);
+        let in_gas = v.zone.on && v.zone.outside;
         for k in 0..PLACES {
             let p = v.places[k];
             if p.what == NOWHERE || p.what == COVER || (p.what == AWAY && from.is_none() && !evade) || self.gave_up(p.what, p.id) {
+                continue;
+            }
+            if from.is_none() && in_gas && p.what != ZONE && !(!v.arm.has_gun && p.what == THING && p.distance < 300.0) {
                 continue;
             }
             let mut less = 0.0;
@@ -879,14 +904,27 @@ impl Script {
         self.trigger(v, lay.chance, &o, c);
         // ---- the feet
         if v.zone.on && v.zone.outside {
+            let mut inward = v.zone.bearing;
             if let Some(z) = self.place(v, ZONE) {
                 self.goes(v, z, c);
-                return;
+                if v.way.on && v.way.what == ZONE {
+                    inward = v.way.bearing;
+                }
             }
+            if c.ahead == 0.0 && c.aside == 0.0 {
+                self.walks(v, inward, c);
+            }
+            if o.distance > 450.0 || v.me.health < 60.0 {
+                c.aim = false;
+                c.fire = false;
+                self.face(v, inward, 0.8, c);
+                c.sprint = v.me.stamina > 20.0;
+            }
+            return;
         }
         let best = (Script::best_range(v) * (1.3 - 0.6 * self.skill.press as f32)).min(if v.air.flying { 1.0e6 } else { 0.7 * weapon::flight(v.arm.weapon) as f32 });
         let loading = v.arm.reload > 0.0 || v.arm.loaded == 0;
-        let edge_in = v.zone.on && !v.zone.outside && v.zone.shrinks > 0.0 && v.zone.distance > v.zone.radius * 0.85;
+        let edge_in = Script::edge_in(v);
         let move_to = |want: f32| {
             let w = wrap(want);
             if edge_in && wrap(w - v.zone.bearing).abs() > 1.6 { v.zone.bearing } else { w }
@@ -936,7 +974,17 @@ impl Script {
         } else {
             v.arm.has_gun && (many >= 3 || !v.arm.has_blade || v.me.stamina < 20.0 || v.me.health < 45.0)
         };
-        let behind = wrap(o.bearing + PI);
+        let behind_raw = wrap(o.bearing + PI);
+        let behind = if Script::edge_in(v) && wrap(behind_raw - v.zone.bearing).abs() > 1.6 { v.zone.bearing } else { behind_raw };
+        if v.zone.on && v.zone.outside && o.distance > 180.0 {
+            c.hand = if v.arm.has_gun { Hand::Gun } else { Hand::Blade };
+            c.aim = false;
+            c.fire = false;
+            self.face(v, v.zone.bearing, 0.8, c);
+            self.walks(v, v.zone.bearing, c);
+            c.sprint = v.me.stamina > 20.0;
+            return;
+        }
         if gun {
             c.hand = Hand::Gun;
             if v.arm.gun {
@@ -949,7 +997,9 @@ impl Script {
                     c.reload = true;
                 }
             }
-            if o.distance < 240.0 {
+            if v.zone.on && v.zone.outside {
+                self.walks(v, v.zone.bearing, c);
+            } else if o.distance < 240.0 {
                 self.walks(v, behind, c);
             }
             return;
@@ -960,6 +1010,8 @@ impl Script {
         let ready = !v.arm.gun && v.arm.wait <= 0.1 && v.me.stamina > 18.0;
         if ready && o.distance < reach && o.bearing.abs() < 0.6 {
             c.fire = true;
+        } else if v.zone.on && v.zone.outside {
+            self.walks(v, v.zone.bearing, c);
         } else if ready && o.distance > reach && o.distance < 190.0 {
             self.walks(v, o.bearing, c);
         } else if o.distance < 110.0 {
@@ -1056,12 +1108,19 @@ impl Script {
     // The foe is out of sight: a moment with the gun on where it was, then after it, the bold straight on and the clever from the side.
     fn searches(&mut self, v: &View, c: &mut Controls) {
         if v.zone.on && v.zone.outside {
+            let mut inward = v.zone.bearing;
             if let Some(z) = self.place(v, ZONE) {
                 self.goes(v, z, c);
-                self.face(v, v.way.bearing, 0.8, c);
-                c.sprint = v.me.stamina > 20.0;
-                return;
+                if v.way.on && v.way.what == ZONE {
+                    inward = v.way.bearing;
+                }
             }
+            if c.ahead == 0.0 && c.aside == 0.0 {
+                self.walks(v, inward, c);
+            }
+            self.face(v, inward, 0.8, c);
+            c.sprint = v.me.stamina > 20.0;
+            return;
         }
         let mut o = Contact::none();
         for k in 0..KNOWN {
@@ -1142,9 +1201,10 @@ impl Script {
                 return;
             }
         }
-        let mut goes = from + PI;
-        let to_zone = if v.zone.on && v.zone.outside { self.place(v, ZONE) } else { None };
-        match to_zone.or_else(|| self.place(v, AWAY)) {
+        let in_gas = v.zone.on && v.zone.outside;
+        let mut goes = if in_gas { v.zone.bearing } else { from + PI };
+        let to_zone = if in_gas { self.place(v, ZONE) } else { None };
+        match to_zone.or_else(|| if in_gas { None } else { self.place(v, AWAY) }) {
             Some(k) => {
                 let want = v.places[k].what;
                 self.goes(v, k, c);

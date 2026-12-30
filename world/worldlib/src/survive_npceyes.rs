@@ -85,13 +85,16 @@ pub struct Eyes {
     pub room: [f32; WAYS], // survive_npcways.rs: along the yaws of 0, a 16th of a turn, ...
     noises: Vec<Rumour>,
     post: Option<Spot>,
+    zone_ring: [f64; 3],
+    zone_at: Option<[f64; 3]>,
+    zone_try: u32,
     look_t: f64,
     places_t: f64,
 }
 
 impl Eyes {
     pub fn new() -> Eyes {
-        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], shuns: None, runs: 1.0e6, room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
+        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], shuns: None, runs: 1.0e6, room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, zone_ring: [0.0; 3], zone_at: None, zone_try: 0, look_t: 0.0, places_t: 0.0 }
     }
 
     // Place `k` of the last View.
@@ -500,10 +503,75 @@ impl Survival {
         best.and_then(|b| self.npcs.person(b.1))
     }
 
+    // A stable dry outdoor destination inside `ring` ([cx, cy, radius]). Reused until the ring changes or the bot gets stuck on it.
+    fn npc_zone_spot(&mut self, world: &World, n: &mut Npc, ring: [f64; 3]) -> [f64; 3] {
+        let same_ring = (n.eyes.zone_ring[0] - ring[0]).abs() < 1.0 && (n.eyes.zone_ring[1] - ring[1]).abs() < 1.0 && (n.eyes.zone_ring[2] - ring[2]).abs() < 1.0;
+        let stuck = n.going.lost && n.going.goal.map_or(false, |g| g.what == ZONE);
+        if same_ring && !stuck {
+            if let Some(at) = n.eyes.zone_at {
+                return at;
+            }
+        }
+        if stuck {
+            n.eyes.zone_try = n.eyes.zone_try.wrapping_add(1);
+        }
+        let here = n.place();
+        let d_here = flat(here, [ring[0], ring[1], 0.0]);
+        let spread = (((n.id.wrapping_add(n.eyes.zone_try)) % 11) as f32 - 5.0) * 0.08;
+        let base = if d_here > 1.0 { atan2((here[1] - ring[1]) as f32, (here[0] - ring[0]) as f32) + spread } else { spread };
+        let turns = [0.0f32, 0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 3.1416];
+        let mut chosen: Option<[f64; 3]> = None;
+        if ring[2] > 200.0 {
+            let fracs = [0.55f64, 0.35, 0.15, 0.0];
+            'find_big: for (fi, &frac) in fracs.iter().enumerate() {
+                let r_in = if fi == 0 { d_here.min(ring[2] * frac) } else { ring[2] * frac };
+                for &turn in turns.iter() {
+                    let a = base + turn;
+                    let tx = ring[0] + cos(a) as f64 * r_in;
+                    let ty = ring[1] + sin(a) as f64 * r_in;
+                    if !world.has((tx / 1000.0).floor() as i32, (ty / 1000.0).floor() as i32) || world.water_over(tx, ty) > 0.0 {
+                        continue;
+                    }
+                    let tz = world.footing(tx, ty);
+                    if !world.inside_building(tx, ty, tz + 10.0, &mut self.npcs.near) {
+                        chosen = Some([tx, ty, tz]);
+                        break 'find_big;
+                    }
+                }
+            }
+        } else {
+            'find_small: for &r_in in [0.0f64, 40.0, 80.0, 140.0].iter() {
+                for &turn in turns.iter() {
+                    let a = base + turn;
+                    let tx = ring[0] + cos(a) as f64 * r_in;
+                    let ty = ring[1] + sin(a) as f64 * r_in;
+                    if !world.has((tx / 1000.0).floor() as i32, (ty / 1000.0).floor() as i32) || world.water_over(tx, ty) > 0.0 {
+                        continue;
+                    }
+                    let tz = world.footing(tx, ty);
+                    if !world.inside_building(tx, ty, tz + 10.0, &mut self.npcs.near) {
+                        chosen = Some([tx, ty, tz]);
+                        break 'find_small;
+                    }
+                }
+            }
+        }
+        let at = chosen.unwrap_or([ring[0], ring[1], world.footing(ring[0], ring[1])]);
+        n.eyes.zone_ring = ring;
+        n.eyes.zone_at = Some(at);
+        at
+    }
+
     // Where it could go now.
     fn npc_places(&mut self, world: &World, n: &mut Npc) {
         let here = n.place();
         let mut spots: Vec<Spot> = Vec::new();
+        let out_now = self.npcs.zone.map_or(false, |z| flat(here, [z.x, z.y, 0.0]) > z.radius);
+        let active_ring = self.npcs.zone.map(|z| match z.next {
+            Some(q) if z.shrinks > 0.0 || q.left < 35.0 || flat(here, [q.x, q.y, 0.0]) <= q.radius => [q.x, q.y, q.radius],
+            _ => [z.x, z.y, z.radius],
+        });
+        let in_ring = |ring: [f64; 3], p: [f64; 3], frac: f64| flat(p, [ring[0], ring[1], 0.0]) <= (ring[2] * frac).max(ring[2] - 120.0).max(60.0);
         let worst = self.npc_worst(n);
         if let Some(k) = worst {
             // (a bandit falls back, and comes again)
@@ -517,7 +585,7 @@ impl Survival {
                 c.what = COVER;
                 spots.push(c);
             }
-            if !k.seen {
+            if !k.seen && !out_now && active_ring.map_or(true, |r| in_ring(r, k.at, 0.95)) {
                 spots.push(Spot { what: LAST_SEEN, id: k.id, at: k.at, worth: 0.8, side: 0 });
             }
             let d = flat(here, k.at).max(1.0);
@@ -550,7 +618,9 @@ impl Survival {
                 }
             }
             if let Some(r) = best {
-                spots.push(Spot { what: LAST_SEEN, id: 0, at: r.at, worth: 0.4, side: 0 });
+                if !out_now && active_ring.map_or(true, |ring| in_ring(ring, r.at, 0.95)) {
+                    spots.push(Spot { what: LAST_SEEN, id: 0, at: r.at, worth: 0.4, side: 0 });
+                }
             }
             // in Zombie Royale, someone who just fired a loud shot indoors gets an outdoor exit spot before zombies surround the house
             if self.mode.gunfire > 1.5 && n.going.indoors && n.hands.shot < 15.0 && n.hands.weapon != survival::weapon::CROSSBOW {
@@ -598,30 +668,18 @@ impl Survival {
             // a round: into the circle that comes, as soon as the way there takes as long as there is time; nothing else is worth as much but
             // a weapon close by, and outside of the present one not that either
             let d = flat(here, [q.x, q.y, 0.0]);
-            let outside = flat(here, [z.x, z.y, 0.0]) > z.radius;
+            let closing = z.shrinks > 0.0 || q.left <= 0.0;
             let way = (d - q.radius * 0.6).max(0.0);
             let margin = 20.0 + 35.0 * n.skill.caution;
-            if outside || d > q.radius * 0.8 && q.left < (way / PACE).max(margin) {
-                let k = (q.radius * 0.6 / d.max(1.0)).min(1.0);
-                let mut at = [q.x + (here[0] - q.x) * k, q.y + (here[1] - q.y) * k, here[2]];
-                if q.radius > 400.0 && d > 1.0 {
-                    let spread = ((n.id % 11) as f32 - 5.0) * 0.06;
-                    let base = atan2((here[1] - q.y) as f32, (here[0] - q.x) as f32) + spread;
-                    let r_in = (d * k).min(q.radius * 0.65);
-                    let tx = q.x + cos(base) as f64 * r_in;
-                    let ty = q.y + sin(base) as f64 * r_in;
-                    if world.has((tx / 1000.0).floor() as i32, (ty / 1000.0).floor() as i32) && world.water_over(tx, ty) <= 0.0 {
-                        at = [tx, ty, here[2]];
-                    }
-                }
-                spots.push(Spot { what: ZONE, id: 1, at: at, worth: if outside { 1.3 } else { 0.55 } + way / 5000.0, side: 1 });
+            if out_now || (d > q.radius * 0.8 && (closing || q.left < (way / PACE).max(margin))) {
+                let at = self.npc_zone_spot(world, n, [q.x, q.y, q.radius]);
+                let worth = if out_now { 1.6 } else if closing { 1.15 } else { 0.85 } + way / 5000.0;
+                spots.push(Spot { what: ZONE, id: 1, at: at, worth: worth, side: 1 });
             }
         } else if let Some(z) = self.npcs.zone {
-            let (dx, dy) = (here[0] - z.x, here[1] - z.y);
-            let d = (dx * dx + dy * dy).sqrt();
-            let deep = (z.radius * 0.6).min(d);
-            let u = if d > 1.0 { [dx / d, dy / d] } else { [0.0, 0.0] };
-            spots.push(Spot { what: ZONE, id: 1, at: [z.x + u[0] * deep, z.y + u[1] * deep, here[2]], worth: if d > z.radius * 0.85 { 1.0 } else { 0.1 }, side: 0 });
+            let d = flat(here, [z.x, z.y, 0.0]);
+            let at = self.npc_zone_spot(world, n, [z.x, z.y, z.radius]);
+            spots.push(Spot { what: ZONE, id: 1, at: at, worth: if d > z.radius { 1.6 } else if d > z.radius * 0.85 { 1.1 } else { 0.1 }, side: 0 });
         }
         if let Some(s) = n.eyes.sent {
             if flat(here, s.at) < 120.0 || n.going.lost && n.going.goal == Some(s) {
@@ -633,12 +691,30 @@ impl Survival {
         // (and with a foe about for whoever has no gun: it may look for one first)
         if worst.is_none() || !n.view.arm.has_gun {
             self.npc_errands(world, n, &mut spots);
+            if let (Some(z), Some(ring)) = (self.npcs.zone, active_ring) {
+                let unarmed = !n.view.arm.has_gun;
+                spots.retain(|s| match s.what {
+                    npcio::HOUSE | npcio::BODY => !out_now && in_ring(ring, s.at, 0.95),
+                    npcio::THING => {
+                        if out_now {
+                            unarmed && flat(s.at, [ring[0], ring[1], 0.0]) < flat(here, [ring[0], ring[1], 0.0])
+                        } else if flat(s.at, [z.x, z.y, 0.0]) > z.radius * 0.95 {
+                            false
+                        } else if (ring[0] - z.x).abs() > 1.0 || (ring[1] - z.y).abs() > 1.0 || (ring[2] - z.radius).abs() > 1.0 {
+                            in_ring(ring, s.at, 0.95) || (unarmed && flat(here, s.at) < 450.0)
+                        } else {
+                            true
+                        }
+                    }
+                    _ => true,
+                });
+            }
             // (whoever has a house stays about it)
             if !n.day.settled() {
                 if let Some((from, _)) = n.eyes.shuns {
                     spots.retain(|s| !(s.what == npcio::THING || s.what == npcio::BODY || s.what == npcio::HOUSE) || !past(here, s.at, from));
                 }
-                self.npc_post(world, n, &mut spots);
+                self.npc_post(world, n, &mut spots, out_now, active_ring);
             }
         }
         // (a stable order: the better first, and those alike as they came)
@@ -647,11 +723,15 @@ impl Survival {
     }
 
     // Somewhere to go when there is nothing else: a place some way off, until it has been there.
-    fn npc_post(&mut self, world: &World, n: &mut Npc, spots: &mut Vec<Spot>) {
+    fn npc_post(&mut self, world: &World, n: &mut Npc, spots: &mut Vec<Spot>, out_now: bool, active_ring: Option<[f64; 3]>) {
+        if out_now {
+            return;
+        }
         let here = n.place();
         let shuns = n.eyes.shuns;
+        let max_r = |ring: [f64; 3]| (ring[2] * 0.82).max(ring[2] - 250.0).max(0.0);
         let done = match n.eyes.post {
-            Some(p) => shuns.map_or(false, |s| past(here, p.at, s.0)) || flat(here, p.at) < 60.0 || n.going.lost && n.going.goal == Some(p) || self.npcs.zone.map_or(false, |z| flat(p.at, [z.x, z.y, 0.0]) > z.radius * 0.8),
+            Some(p) => shuns.map_or(false, |s| past(here, p.at, s.0)) || flat(here, p.at) < 60.0 || n.going.lost && n.going.goal == Some(p) || active_ring.map_or(false, |r| flat(p.at, [r[0], r[1], 0.0]) > max_r(r)),
             None => true,
         };
         if done {
@@ -660,15 +740,19 @@ impl Survival {
                 let turn = n.rng.next_f32() * TWO_PI;
                 let far = 500.0 + 900.0 * n.rng.next_f32() as f64;
                 let mut at = [here[0] + cos(turn) as f64 * far, here[1] + sin(turn) as f64 * far, 0.0];
-                if self.npcs.zone.map_or(false, |z| z.next.is_some()) {
-                    // (a round's circle is wide: some way on, not across the island)
-                    at = [here[0] + cos(turn) as f64 * far * 2.0, here[1] + sin(turn) as f64 * far * 2.0, 0.0];
-                    if self.npcs.zone.map_or(false, |z| flat(at, [z.x, z.y, 0.0]) > z.radius * 0.8) {
-                        continue;
+                if let Some(ring) = active_ring {
+                    let cap = max_r(ring);
+                    if self.npcs.zone.map_or(false, |z| z.next.is_some()) {
+                        let span = far.min(cap.max(80.0));
+                        let step = if ring[2] > 3000.0 { (span * 2.0).min(cap) } else { span };
+                        at = [here[0] + cos(turn) as f64 * step, here[1] + sin(turn) as f64 * step, 0.0];
+                        if flat(at, [ring[0], ring[1], 0.0]) > cap {
+                            continue;
+                        }
+                    } else {
+                        let r = cap * n.rng.next_f32() as f64;
+                        at = [ring[0] + cos(turn) as f64 * r, ring[1] + sin(turn) as f64 * r, 0.0];
                     }
-                } else if let Some(z) = self.npcs.zone {
-                    let r = z.radius * 0.7 * n.rng.next_f32() as f64;
-                    at = [z.x + cos(turn) as f64 * r, z.y + sin(turn) as f64 * r, 0.0];
                 }
                 if !world.has((at[0] / 1000.0).floor() as i32, (at[1] / 1000.0).floor() as i32) || world.water_over(at[0], at[1]) > 0.0 || shuns.map_or(false, |s| past(here, at, s.0)) {
                     continue;
