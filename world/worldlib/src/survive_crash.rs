@@ -9,6 +9,7 @@ use crate::cars::{Cars, Ripe};
 use crate::crashing::{Knock, Target};
 use crate::survive::{Blow, EventKind, Survival};
 use crate::survive_harm::{By, Harmed};
+use crate::survive_npcs::PLAYER;
 use crate::world::World;
 
 const TANK: f64 = 20.0; // how high in a car its tank is
@@ -59,6 +60,9 @@ impl Survival {
                 }
             }
             self.car_hurts(Blow::Crash, cars.hurt, at, true);
+        }
+        for o in cars.met.iter() {
+            self.pump_struck(world, o, PLAYER);
         }
         for e in cars.dies.iter() {
             self.event(EventKind::CarDies, e.0, e.1, e.2, if e.3 { 1.0 } else { 0.0 });

@@ -850,6 +850,17 @@ fn paved(lift: &[u8], lx: f64, ly: f64) -> bool {
 // The plants on the ground of a chunk built with everything (empty for any other). `organic` is the world's town layout (airfields'
 // tracks differ with it).
 pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
+    cover_in(seed, pal, ch, organic, None, out);
+}
+
+// Of those only the shrubs at least `size` high whose spots reach into the rectangle `within` (local to the chunk).
+pub fn shrubs(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, within: [f64; 4], size: u8, out: &mut Vec<Plant>) {
+    cover_in(seed, pal, ch, organic, Some(within), out);
+    out.retain(|p| p.size >= size);
+}
+
+// `only`: nothing but shrubs, in that rectangle.
+fn cover_in(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, only: Option<[f64; 4]>, out: &mut Vec<Plant>) {
     out.clear();
     if !ch.detail || ch.gcol.len() != NODES * NODES {
         return;
@@ -916,6 +927,10 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
     let i1 = ((ox + 1000.0) / STEP).ceil() as i32;
     let j0 = (oy / STEP).ceil() as i32;
     let j1 = ((oy + 1000.0) / STEP).ceil() as i32;
+    let (i0, i1, j0, j1) = match only {
+        Some(r) => (i0.max(((ox + r[0]) / STEP).floor() as i32), i1.min(((ox + r[2]) / STEP).floor() as i32 + 1), j0.max(((oy + r[1]) / STEP).floor() as i32), j1.min(((oy + r[3]) / STEP).floor() as i32 + 1)),
+        None => (i0, i1, j0, j1),
+    };
     for gy in j0..j1 {
         for gx in i0..i1 {
             let x = ((gx as f64) + 0.05 + 0.9 * roll(gx, gy, 61)) * STEP;
@@ -996,7 +1011,7 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let tall = vnoise2(x / 240.0, y / 240.0, 73);
             let patch = vnoise2(x / 290.0, y / 290.0, 74);
             let on_beach = !inland && !worldgen::island::on_land(seed, x, y, SHORE);
-            if !on_beach && !wet && !dry && lush > 0.0 && house > 42.0 {
+            if only.is_none() && !on_beach && !wet && !dry && lush > 0.0 && house > 42.0 {
                 // (a patch may lie 33 from its spot and reach 7 beyond that: none comes through a wall)
                 // the turf between the tufts: lush knee-high in open meadows, tidier on town lawns, thin under trees
                 let much = lush * if house < 380.0 { 0.98 } else if under { 0.48 } else { 0.82 + 0.18 * (clump * 1.6).min(1.0) };
@@ -1164,6 +1179,13 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
                 size = 2.0 + 4.0 * s * s;
                 col = Color::WHITE;
             } else {
+                continue;
+            }
+            if kind == SHRUB {
+                if ch.trod.iter().any(|t| (t.0 - lx).abs() < 0.01 && (t.1 - ly).abs() < 0.01) {
+                    continue;
+                }
+            } else if only.is_some() {
                 continue;
             }
             // patches of dry and of fresh grass, faint, so that the field is not one colour

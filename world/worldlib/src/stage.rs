@@ -1225,10 +1225,19 @@ impl Stage {
             return;
         }
         let mut near: Vec<Obstacle> = Vec::new();
+        if kind == CAR {
+            let bushes = world.car_flattens(&CarState { speed: r.speed, ..CarState::at(r.at[0], r.at[1], r.angle) });
+            s.brushed(world, &bushes, r.angle, r.speed);
+        }
         if kind == CAR && r.speed >= cardrive::SMASH_FROM {
             let far = r.speed * dt * 1.5 + 4.0;
             let next = CarState { speed: r.speed, ..CarState::at(r.at[0] + js_cos(r.angle) * far, r.at[1] + js_sin(r.angle) * far, r.angle) };
             world.obstacles_near(next.x, next.y, 160.0, &mut near);
+            for o in near.iter() {
+                if r.speed >= survival::crash::FROM && cardrive::hits_obstacle(&next, o) {
+                    s.pump_struck(world, o, 0);
+                }
+            }
             let mut smashed: Vec<Smashed> = Vec::new();
             let mut trees: Vec<Obstacle> = Vec::new();
             let at = cars::in_the_way(&next, r.speed > cardrive::LAMP_FROM, &near, &mut smashed, &mut trees);
