@@ -788,6 +788,29 @@ impl Character {
         }
     }
 
+    // Carries a swimmer or deep wader downstream with the river current (Seed::flow), keeping collisions intact.
+    pub fn drift_water(&mut self, world: &World, dt: f32, scratch: &mut Vec<Obstacle>) {
+        if !world.sea || !world.seed.flow || (!self.swimming && self.depth <= 18.0) {
+            return;
+        }
+        let (fx, fy) = world.flow(self.x, self.y);
+        if fx * fx + fy * fy < 1.0e-4 {
+            return;
+        }
+        let share = if self.swimming {
+            0.48
+        } else {
+            0.24 * ((self.depth - 18.0) / (SWIM_IN - 18.0)).max(0.0).min(1.0)
+        };
+        let (ox, oy) = (self.x, self.y);
+        self.x += fx * share * (dt as f64);
+        self.y += fy * share * (dt as f64);
+        if world.collide {
+            self.collide(ox, oy, world, scratch);
+        }
+        self.keep_swimming(ox, oy, world, dt);
+    }
+
     // Moves the figure again from where it was at the start of the frame (ox, oy) to where step() put it, in substeps no longer than
     // SUBSTEP, pushing it out of buildings, trunks and rocks after each, so that it slides along them. The speed is scaled down by how
     // much of the intended way it got (a head-on run stops, a graze barely slows). True if anything was in the way.

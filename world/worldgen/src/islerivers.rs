@@ -25,13 +25,14 @@ pub const DRY_CELL: f64 = 700.0; // a cell this near to dry ground carries no wa
 pub const LAKE: u8 = 4;
 
 pub const SOURCE: u32 = 900; // cells of rain where a stream begins: 0.8 km2
+pub const TRIB_SOURCE: u32 = 240; // smaller feeder brooks and dendritic tributaries (0.22 km2)
 pub const CUT: f64 = 25.0; // the water below the land it starts on
 pub const DEEPEST: f64 = 330.0; // 10 m: a way that would have to be cut deeper carries no river, and one begins beyond it
 pub const LEVEE: f64 = 60.0; // where the land beside a river is lower than its water it is raised, by so much at most
 pub const STEEPEST: f64 = 0.35; // gives way to DEEPEST where the land falls faster: rapids
 pub const WATER: f64 = -1.5; // the level of the sea (worldlib's WATER_Y)
 pub const VALLEY: f64 = 1200.0; // how far beyond its water's edge a river can matter
-const SOURCE_HALF: f64 = 30.0;
+const SOURCE_HALF: f64 = 24.0;
 const TAPER: f64 = 0.15; // how much the half width may grow per unit of length below a source
 const STEP: f64 = 320.0; // the longest segment a course is laid out with
 const JITTER: f64 = 250.0; // a way's points move off the middles of their cells by so much
@@ -235,20 +236,20 @@ pub fn dry_ground(seed: &Seed, cache: &mut Cache, sites: &mut Vec<(i32, i32, out
 
 // ---------------------------------------------------------------- courses
 
-// The half width of so much rain (in cells of 900 m2): streams 60 to 100, rivers 130 to 220 from 6 km2, wide ones 250 to 400 from 15,
+// The half width of so much rain (in cells of 900 m2): brooks 38 to 60, streams 60 to 100, rivers 130 to 220 from 6 km2, wide ones 250 to 400 from 15,
 // with a short ramp between the classes.
 pub fn half_of(rain: u32) -> f64 {
     let km2 = (rain as f64) * 0.0009;
-    let at = [[0.8, 60.0], [5.0, 100.0], [6.0, 130.0], [14.0, 220.0], [15.0, 250.0], [40.0, 400.0]];
+    let at = [[0.20, 38.0], [0.8, 60.0], [5.0, 100.0], [6.0, 130.0], [14.0, 220.0], [15.0, 250.0], [40.0, 400.0]];
     if km2 <= at[0][0] {
         return at[0][1];
     }
-    for i in 1..6 {
+    for i in 1..7 {
         if km2 < at[i][0] {
             return at[i - 1][1] + (at[i][1] - at[i - 1][1]) * (km2 - at[i - 1][0]) / (at[i][0] - at[i - 1][0]);
         }
     }
-    at[5][1]
+    at[6][1]
 }
 
 // 0 a stream, 1 a river, 2 a wide one.
@@ -409,6 +410,35 @@ fn swing(sh: u32, p: &Vec<[f64; 2]>, half: f64, scale: f64) -> Vec<[f64; 2]> {
     out
 }
 
+// An organic asymmetric wander for feeder tributaries: multi-scale noise without regular sine bends, fading cleanly at both ends.
+fn trib_swing(sh: u32, p: &Vec<[f64; 2]>, half: f64, scale: f64) -> Vec<[f64; 2]> {
+    let mut along: Vec<f64> = Vec::new();
+    along.push(0.0);
+    for i in 1..p.len() {
+        let l = along[i - 1] + length(p[i - 1], p[i]);
+        along.push(l);
+    }
+    let total = along[p.len() - 1];
+    let mut out = p.clone();
+    for i in 1..(p.len().max(2) - 1) {
+        let dx = p[i + 1][0] - p[i - 1][0];
+        let dy = p[i + 1][1] - p[i - 1][1];
+        let l = (dx * dx + dy * dy).sqrt();
+        if l < 1.0 {
+            continue;
+        }
+        let near = (along[i].min(total - along[i]) / FADE).max(0.0).min(1.0);
+        let fade = near * near * (3.0 - 2.0 * near);
+        let w1 = 2.0 * vnoise_t(sh, 0x7f44, p[i][0], p[i][1], 1600.0) - 1.0;
+        let w2 = 2.0 * vnoise_t(sh, 0x7f45, p[i][0], p[i][1], 750.0) - 1.0;
+        let w3 = 2.0 * vnoise_t(sh, 0x7f46, p[i][0], p[i][1], 360.0) - 1.0;
+        let bend = sin64(along[i] * (TAU / 1850.0) + 4.2 * vnoise_t(sh, 0x7f47, p[i][0], p[i][1], 2200.0));
+        let off = (w1 * (150.0 + 0.6 * half) + w2 * (105.0 + 0.4 * half) + w3 * 48.0 + bend * (140.0 + 0.3 * half)) * fade * scale;
+        out[i] = [p[i][0] - dy / l * off, p[i][1] + dx / l * off];
+    }
+    out
+}
+
 // The middle of a cell moved off the grid, a function of the cell alone.
 fn jittered(sh: u32, g: &Grid, k: usize, scale: f64) -> [f64; 2] {
     let p = g.at(k);
@@ -425,16 +455,18 @@ struct Tree {
     lake: Vec<u32>, // the lake the point is in, or NONE
     sea: Vec<bool>,
     blocked: Vec<bool>, // no course could be laid here
+    trib: Vec<bool>,    // added in pass 2 (feeder tributary): must never alter main-stem levels
 }
 
 impl Tree {
-    fn add(&mut self, p: [f64; 2], rain: u32, lake: u32, sea: bool) -> u32 {
+    fn add(&mut self, p: [f64; 2], rain: u32, lake: u32, sea: bool, trib: bool) -> u32 {
         self.p.push(p);
         self.down.push(NONE);
         self.rain.push(rain);
         self.lake.push(lake);
         self.sea.push(sea);
         self.blocked.push(false);
+        self.trib.push(trib);
         (self.p.len() - 1) as u32
     }
 }
@@ -519,8 +551,9 @@ fn courses(seed: &Seed, b: &Basins, dry: &Vec<Dry>) -> Tree {
         }
     }
     starts.sort();
-    let mut t = Tree { p: Vec::new(), down: Vec::new(), rain: Vec::new(), lake: Vec::new(), sea: Vec::new(), blocked: Vec::new() };
+    let mut t = Tree { p: Vec::new(), down: Vec::new(), rain: Vec::new(), lake: Vec::new(), sea: Vec::new(), blocked: Vec::new(), trib: Vec::new() };
     let mut node = vec![NONE; cells_n]; // the tree's point at a start, a junction or a lake cell
+    let mut cell_node = vec![NONE; cells_n]; // maps any grid cell along a laid reach to its nearest tree vertex for pass 2 tributaries
     let mut cells: Vec<Vec<u32>> = Vec::new();
     for _k in 0..cells_n {
         cells.push(Vec::new());
@@ -610,6 +643,7 @@ fn courses(seed: &Seed, b: &Basins, dry: &Vec<Dry>) -> Tree {
         }
         let n = pts.len();
         let mut at = NONE;
+        let mut added: Vec<u32> = Vec::new();
         for i in 0..n {
             let f = (i as f64) / ((n - 1) as f64);
             let c = if i == 0 { first } else { last };
@@ -619,12 +653,20 @@ fn courses(seed: &Seed, b: &Basins, dry: &Vec<Dry>) -> Tree {
             } else {
                 let lake = if end && g.flag[c] & LAKE != 0 { b.lake[c] } else { b.lake_at(pts[i][0], pts[i][1]) };
                 let rain = if i == n - 1 && !sea { g.rain[last] } else { top + (((bottom - top) as f64) * f) as u32 };
-                let v = t.add(pts[i], rain, lake, sea && i == n - 1);
+                let v = t.add(pts[i], rain, lake, sea && i == n - 1, false);
                 if end {
                     node[c] = v;
                 }
                 v
             };
+            added.push(v);
+            if free {
+                let cc = g.cover(pts[i][0], pts[i][1], 0.0);
+                let ck = cc.1 * g.n + cc.0;
+                if cell_node[ck] == NONE {
+                    cell_node[ck] = v;
+                }
+            }
             if at != NONE {
                 t.down[at as usize] = v;
                 let a = t.p[at as usize];
@@ -636,6 +678,200 @@ fn courses(seed: &Seed, b: &Basins, dry: &Vec<Dry>) -> Tree {
                 }
             }
             at = v;
+        }
+        if free {
+            for wi in 0..way.len() {
+                let c = way[wi];
+                if cell_node[c] != NONE {
+                    continue;
+                }
+                let cp = g.at(c);
+                let mut best = added[0];
+                let mut bd = 1.0e30f64;
+                for vi in 0..added.len() {
+                    let vp = t.p[added[vi] as usize];
+                    let d = (vp[0] - cp.0) * (vp[0] - cp.0) + (vp[1] - cp.1) * (vp[1] - cp.1);
+                    if d < bd {
+                        bd = d;
+                        best = added[vi];
+                    }
+                }
+                cell_node[c] = best;
+            }
+        }
+    }
+    // Pass 2: dendritic feeder tributaries and smaller brooks joining main stems or each other.
+    let mut trib_ups = vec![0u8; cells_n];
+    for q in 0..g.order.len() {
+        let k = g.order[q] as usize;
+        if g.rain[k] >= TRIB_SOURCE && cell_node[k] == NONE {
+            let d = g.down[k] as usize;
+            trib_ups[d] = trib_ups[d].saturating_add(1);
+        }
+    }
+    let mut trib_starts: Vec<u64> = Vec::new();
+    for q in 0..g.order.len() {
+        let k = g.order[q] as usize;
+        let within = g.flag[k] & LAKE != 0 && g.flag[g.down[k] as usize] & LAKE != 0;
+        if g.rain[k] >= TRIB_SOURCE && g.rain[k] < SOURCE && cell_node[k] == NONE && !within && (trib_ups[k] != 1 || g.flag[k] & LAKE != 0) {
+            trib_starts.push((((0xffff_ffffu32 - g.rain[k]) as u64) << 32) | (k as u64));
+        }
+    }
+    trib_starts.sort();
+    for q in 0..trib_starts.len() {
+        let first = (trib_starts[q] & 0xffff_ffff) as usize;
+        if cell_node[first] != NONE {
+            continue;
+        }
+        let mut way: Vec<usize> = Vec::new();
+        way.push(first);
+        let mut k = g.down[first] as usize;
+        loop {
+            way.push(k);
+            if cell_node[k] != NONE || g.h[k] < 0.0 || g.flag[k] & LAKE != 0 || trib_ups[k] != 1 {
+                break;
+            }
+            if way.len() > 256 {
+                break;
+            }
+            k = g.down[k] as usize;
+        }
+        if way.len() < 3 {
+            continue;
+        }
+        let last = way[way.len() - 1];
+        let to_sea = g.h[last] < 0.0;
+        let top = g.rain[first];
+        let bottom = g.rain[way[way.len() - 2]];
+        let half = half_of(bottom);
+        let mut ends = [[0.0f64; 2]; 2];
+        for e in 0..2 {
+            let c = if e == 0 { first } else { last };
+            ends[e] = if cell_node[c] != NONE {
+                t.p[cell_node[c] as usize]
+            } else if node[c] != NONE {
+                t.p[node[c] as usize]
+            } else if g.flag[c] & LAKE != 0 || g.h[c] < 0.0 {
+                let p = g.at(c);
+                [p.0, p.1]
+            } else {
+                push_out(dry, jittered(seed.sh, g, c, 1.0), half_of(g.rain[c]))
+            };
+        }
+        let mut pts: Vec<[f64; 2]> = Vec::new();
+        let mut free = false;
+        let mut sea = false;
+        for go in 0..7 {
+            let tries = [[1.0, 1.0], [0.5, 0.5], [1.0, -1.0], [0.5, -0.5], [1.0, 0.3], [0.7, -0.3], [0.0, 0.0]];
+            let (off_grid, sway) = (tries[go][0], tries[go][1]);
+            let mut line: Vec<[f64; 2]> = Vec::new();
+            line.push(ends[0]);
+            for i in 1..(way.len() - 1) {
+                line.push(jittered(seed.sh, g, way[i], off_grid));
+            }
+            line.push(ends[1]);
+            for _r in 0..3 {
+                line = cut_corners(&line);
+            }
+            let line = resample(&trib_swing(seed.sh, &resample(&line), half, sway));
+            pts = Vec::new();
+            let mut halves: Vec<f64> = Vec::new();
+            sea = false;
+            for i in 0..line.len() {
+                let f = (i as f64) / ((line.len() - 1) as f64);
+                let mut p = line[i];
+                let rain = top + (((bottom - top) as f64) * f) as u32;
+                let mut h = half_of(rain);
+                if i + 1 == line.len() && !to_sea {
+                    h = half_of(g.rain[last]);
+                }
+                if i > 0 && i + 1 < line.len() {
+                    p = push_out(dry, p, h);
+                }
+                pts.push(p);
+                halves.push(h);
+                if island::main_dist(seed.sh, seed.island, p[0], p[1]) <= 0.0 {
+                    sea = true;
+                    break;
+                }
+            }
+            if pts.len() < 2 {
+                break;
+            }
+            if too_straight(&pts) {
+                continue;
+            }
+            if line_free(g, &t, &cells, dry, &pts, &halves) {
+                free = true;
+                break;
+            }
+        }
+        if !free || pts.len() < 2 {
+            continue;
+        }
+        let end_node = if !sea {
+            if cell_node[last] != NONE {
+                cell_node[last]
+            } else {
+                node[last]
+            }
+        } else {
+            NONE
+        };
+        let start_node = node[first];
+        let n = pts.len();
+        let mut at = NONE;
+        let mut added: Vec<u32> = Vec::new();
+        for i in 0..n {
+            let f = (i as f64) / ((n - 1) as f64);
+            let c = if i == 0 { first } else { last };
+            let end = i == 0 || (i == n - 1 && !sea);
+            let v = if i == 0 && start_node != NONE {
+                start_node
+            } else if i == n - 1 && !sea && end_node != NONE {
+                end_node
+            } else {
+                let lake = if end && g.flag[c] & LAKE != 0 { b.lake[c] } else { b.lake_at(pts[i][0], pts[i][1]) };
+                let rain = if i == n - 1 && !sea { g.rain[last] } else { top + (((bottom - top) as f64) * f) as u32 };
+                let v = t.add(pts[i], rain, lake, sea && i == n - 1, true);
+                if end {
+                    node[c] = v;
+                }
+                v
+            };
+            added.push(v);
+            if at != NONE && at != v {
+                t.down[at as usize] = v;
+                let a = t.p[at as usize];
+                let c = g.cover((a[0] + pts[i][0]) * 0.5, (a[1] + pts[i][1]) * 0.5, 0.0);
+                cells[c.1 * g.n + c.0].push(at);
+            }
+            at = v;
+        }
+        for i in 0..n {
+            let cc = g.cover(pts[i][0], pts[i][1], 0.0);
+            let ck = cc.1 * g.n + cc.0;
+            if cell_node[ck] == NONE {
+                cell_node[ck] = added[i];
+            }
+        }
+        for wi in 0..way.len() {
+            let c = way[wi];
+            if cell_node[c] != NONE {
+                continue;
+            }
+            let cp = g.at(c);
+            let mut best = added[0];
+            let mut bd = 1.0e30f64;
+            for vi in 0..added.len() {
+                let vp = t.p[added[vi] as usize];
+                let d = (vp[0] - cp.0) * (vp[0] - cp.0) + (vp[1] - cp.1) * (vp[1] - cp.1);
+                if d < bd {
+                    bd = d;
+                    best = added[vi];
+                }
+            }
+            cell_node[c] = best;
         }
     }
     t
@@ -800,7 +1036,13 @@ fn segments(seed: &Seed, t: &Tree, b: &Basins) -> Vec<Seg> {
         }
         if t.down[v] != NONE && !blocked[v] {
             let d = t.down[v] as usize;
-            lev[d] = lev[d].min(lev[v]).max(least[d]);
+            if t.trib[v] && !t.trib[d] {
+                if lev[v] < lev[d] {
+                    blocked[v] = true;
+                }
+            } else {
+                lev[d] = lev[d].min(lev[v]).max(least[d]);
+            }
         }
     }
     let mut kept = vec![false; n];
@@ -862,12 +1104,12 @@ fn segments(seed: &Seed, t: &Tree, b: &Basins) -> Vec<Seg> {
 
 // ---------------------------------------------------------------- falls (Seed::flow)
 
-const LOOK_AHEAD: usize = 6; // a fall gathers what the water comes down over so many pieces at most,
+const LOOK_AHEAD: usize = 8; // a fall gathers what the water comes down over so many pieces at most,
 const FALL_SLOPE: f64 = 0.04; // where that is so steep on average
 const FALL_LEAST: f64 = 70.0; // 2 m: a fall is at least so high (it rolls for up to FALL_MORE more),
-const FALL_MORE: f64 = 90.0;
+const FALL_MORE: f64 = 130.0;
 const FALL_SHARE: f64 = 0.9; // has so much of what its piece comes down (the rest is the slope of the water above and below it),
-pub const FALL_MOST: f64 = 210.0; // and is never higher than 6.3 m: what is left is a chute above it
+pub const FALL_MOST: f64 = 290.0; // and is never higher than 8.7 m: what is left is a chute above it
 const FALL_CHANCE: f64 = 0.7; // elsewhere the slope stays as it is: rapids
 
 // Gathers the water's way down a slope into steps: at some points the level falls at once to what it would be some pieces on, and is flat until
@@ -903,7 +1145,7 @@ fn steps(seed: &Seed, t: &Tree, order: &Vec<u32>, link: &Vec<bool>, top: &Vec<f6
                 }
                 break;
             }
-            if !link[d] || t.lake[d] != NONE || t.sea[d] {
+            if !link[d] || t.lake[d] != NONE || t.sea[d] || (t.trib[v] && !t.trib[d]) {
                 break;
             }
             way.push(d);
@@ -965,11 +1207,12 @@ pub struct Flow {
 }
 
 pub const FASTEST: f64 = 130.0; // 3.9 m/s
-const SLOWEST: f64 = 14.0; // what a level reach of a stream does; a wide river twice that
+const SLOWEST: f64 = 22.0; // what a level reach of a stream does; a wide river twice that
 
 // The flow at (x, y), a function of the place alone: `near` has every piece within VALLEY, in the network's order. Slower at the banks, none in a lake.
 pub fn flow(near: &Vec<Seg>, x: f64, y: f64) -> Flow {
     let mut sum = [0.0f64; 5];
+    let mut sum_mag = 0.0f64;
     let mut foam = 0.0f64;
     for k in 0..near.len() {
         let g = &near[k];
@@ -997,6 +1240,7 @@ pub fn flow(near: &Vec<Seg>, x: f64, y: f64) -> Flow {
         let fast = (SLOWEST * (1.0 + (half / 300.0).min(1.0)) + 330.0 * slope.max(0.0).sqrt()).min(FASTEST) * (1.0 - 0.6 * q2.min(1.0)) * fade.min(0.3) / 0.3;
         sum[0] += w * fast * (g.b[0] - g.a[0]) / l;
         sum[1] += w * fast * (g.b[1] - g.a[1]) / l;
+        sum_mag += w * fast;
         let soft = fade * fade / (0.35 + q2);
         sum[2] += soft * smooth(((slope - 0.035) / 0.13).max(0.0).min(1.0));
         sum[3] += w;
@@ -1005,6 +1249,9 @@ pub fn flow(near: &Vec<Seg>, x: f64, y: f64) -> Flow {
     if sum[3] <= 0.0 {
         return Flow { x: 0.0, y: 0.0, white: 0.0 };
     }
+    let vec_len = (sum[0] * sum[0] + sum[1] * sum[1]).sqrt();
+    let shear = if sum_mag > 1.0e-6 { (1.0 - vec_len / sum_mag).max(0.0) } else { 0.0 };
+    foam = foam.max((0.35 * shear).min(0.45) * smooth((sum[3] / 10.0).min(1.0)));
     Flow { x: sum[0] / sum[3], y: sum[1] / sum[3], white: (sum[2] / sum[4]).max(foam).min(1.0) }
 }
 
@@ -1028,18 +1275,46 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool, flow: bool) ->
     let mut bed = 1.0e9f64;
     let mut level = -1.0e9f64;
     let mut edge = 1.0e9f64;
+    let bank_var = if flow {
+        (vnoise_t(0x4b71, 0x19, x, y, 650.0) - 0.5) * 4.0 + (vnoise_t(0x4b72, 0x23, x, y, 240.0) - 0.5) * 2.0
+    } else {
+        0.0
+    };
+    let thalweg_n = if flow {
+        vnoise_t(0x4b71, 0x19, x, y, 650.0) - 0.5
+    } else {
+        0.0
+    };
     for k in 0..near.len() {
         let g = &near[k];
         let (d2, t) = to_segment(x, y, g.a, g.b);
-        let half = (g.ha + (g.hb - g.ha) * t).max(NARROWEST);
+        let raw_half = g.ha + (g.hb - g.ha) * t;
+        let half = raw_half.max(NARROWEST);
         let e = d2.sqrt() - half;
         if e > VALLEY {
             continue;
         }
+        let narrow_t = ((raw_half - 38.0) / 32.0).max(0.0).min(1.0);
+        let wide_t = ((raw_half - 220.0) / 180.0).max(0.0).min(1.0);
         let l = g.level(t);
         if e <= 0.0 {
-            let deep = smooth((-e / (0.8 * half)).min(1.0));
-            let mut low = l - 12.0 - 33.0 * deep;
+            let edge_cut = 5.0 + 7.0 * narrow_t;
+            let mid_extra = 14.0 + 19.0 * narrow_t + 11.0 * wide_t;
+            let mut eff = -e / (0.8 * half);
+            if flow && g.lip <= 0.0 {
+                let gl = g.long();
+                let (nx, ny) = (-(g.b[1] - g.a[1]) / gl, (g.b[0] - g.a[0]) / gl);
+                let mx = g.a[0] + (g.b[0] - g.a[0]) * t;
+                let my = g.a[1] + (g.b[1] - g.a[1]) * t;
+                let lat = ((x - mx) * nx + (y - my) * ny) / half;
+                // Gentle thalweg meander: deeper on the outer cut bank, shallower gravel bar opposite.
+                let shift = thalweg_n * 0.45 * narrow_t;
+                let edge_fade = ((-e / half) * 3.0).max(0.0).min(1.0);
+                let shifted = (1.0 - (lat - shift).abs()).max(0.0) / 0.8;
+                eff = eff + (shifted - eff) * 0.55 * edge_fade;
+            }
+            let deep = smooth(eff.max(0.0).min(1.0));
+            let mut low = l - edge_cut - mid_extra * deep;
             if g.lip > 0.0 {
                 let past = (t - g.lip) * g.long(); // the lip
                 if past > -UNDERCUT && past < PLUNGE_LONG {
@@ -1049,12 +1324,14 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool, flow: bool) ->
             }
             bed = bed.min(low);
         } else {
+            let bank_top = (BANK_TOP - 3.0 * (1.0 - narrow_t) + bank_var).max(8.0).min(17.0);
+            let shelf = SHELF * (0.55 + 0.45 * narrow_t);
             let mut side = l;
             if g.lip > 0.0 {
                 // away from the water the step evens out, or it would run up the whole side of the valley
-                side = l + (g.la + (g.lb - g.la) * t - l) * smooth(((e - SHELF) / 300.0).max(0.0).min(1.0));
+                side = l + (g.la + (g.lb - g.la) * t - l) * smooth(((e - shelf) / 300.0).max(0.0).min(1.0));
             }
-            cap = cap.min(side + BANK_TOP + (e - SHELF).max(0.0) * VALLEY_SIDE);
+            cap = cap.min(side + bank_top + (e - shelf).max(0.0) * VALLEY_SIDE);
             if e <= RAISED && !flow {
                 floor = floor.max(l + BANK_TOP - 3.0);
             }
@@ -1164,7 +1441,7 @@ impl IsleRivers {
 
     // The chunks (i0, j0, i1, j1, the last two included) that a segment's water or valley can touch.
     fn chunks_of(&self, s: &Seg) -> (i32, i32, i32, i32) {
-        let w = s.ha.max(s.hb) + VALLEY;
+        let w = s.ha.max(s.hb).max(NARROWEST) + VALLEY;
         let lo = -self.q;
         let hi = self.q - 1;
         let i0 = (((s.a[0].min(s.b[0]) - w) / CELL).floor() as i32).max(lo).min(hi);
@@ -1228,7 +1505,7 @@ impl IsleRivers {
                 let s = self.slot(i, j);
                 for k in self.start[s]..self.start[s + 1] {
                     let g = &self.segs[self.items[k as usize] as usize];
-                    let w = g.ha.max(g.hb) + reach;
+                    let w = g.ha.max(g.hb).max(NARROWEST) + reach;
                     // the square grown by w: a little more than is within w of the square at its corners
                     if g.a[0].max(g.b[0]) >= x0 - w && g.a[0].min(g.b[0]) <= x1 + w && g.a[1].max(g.b[1]) >= y0 - w && g.a[1].min(g.b[1]) <= y1 + w {
                         out.push(self.items[k as usize]);
@@ -1240,6 +1517,60 @@ impl IsleRivers {
             out.sort();
             out.dedup();
         }
+    }
+
+    // Zero-allocation river flow query using the single spatial index cell covering (x, y).
+    pub fn flow_at(&self, x: f64, y: f64) -> Flow {
+        let cx = (x / CELL).floor() as i32;
+        let cy = (y / CELL).floor() as i32;
+        if cx < -self.q || cy < -self.q || cx >= self.q || cy >= self.q {
+            return Flow { x: 0.0, y: 0.0, white: 0.0 };
+        }
+        let s = self.slot(cx, cy);
+        let mut sum = [0.0f64; 5];
+        let mut sum_mag = 0.0f64;
+        let mut foam = 0.0f64;
+        for k in self.start[s]..self.start[s + 1] {
+            let g = &self.segs[self.items[k as usize] as usize];
+            if g.lake {
+                continue;
+            }
+            let (d2, t) = to_segment(x, y, g.a, g.b);
+            let half = (g.ha + (g.hb - g.ha) * t).max(NARROWEST);
+            let q2 = d2 / (half * half);
+            if g.lip > 0.0 {
+                let (p, dir) = g.brink();
+                let along = (x - p[0]) * dir[0] + (y - p[1]) * dir[1];
+                let aside = ((y - p[1]) * dir[0] - (x - p[0]) * dir[1]).abs() / (g.brink_half() + 40.0);
+                if aside < 1.0 && along < 700.0 && along > -90.0 {
+                    let high = ((g.lc - g.ld) / 120.0).min(1.0);
+                    let far = if along < 0.0 { 0.12 * (1.0 + along / 90.0) } else { (1.0 - along / 700.0) * (1.0 - along / 700.0) };
+                    foam = foam.max(high * far * smooth(((1.0 - aside) * 4.0).min(1.0)));
+                }
+            }
+            if q2 >= 1.44 {
+                continue;
+            }
+            let l = g.long();
+            let slope = if g.lip > 0.0 { 0.03 } else { (g.la - g.lb) / l };
+            let fade = 1.0 - q2 / 1.44;
+            let w = fade * fade / ((0.05 + q2) * (0.05 + q2));
+            let fast = (SLOWEST * (1.0 + (half / 300.0).min(1.0)) + 330.0 * slope.max(0.0).sqrt()).min(FASTEST) * (1.0 - 0.6 * q2.min(1.0)) * fade.min(0.3) / 0.3;
+            sum[0] += w * fast * (g.b[0] - g.a[0]) / l;
+            sum[1] += w * fast * (g.b[1] - g.a[1]) / l;
+            sum_mag += w * fast;
+            let soft = fade * fade / (0.35 + q2);
+            sum[2] += soft * smooth(((slope - 0.035) / 0.13).max(0.0).min(1.0));
+            sum[3] += w;
+            sum[4] += soft;
+        }
+        if sum[3] <= 0.0 {
+            return Flow { x: 0.0, y: 0.0, white: 0.0 };
+        }
+        let vec_len = (sum[0] * sum[0] + sum[1] * sum[1]).sqrt();
+        let shear = if sum_mag > 1.0e-6 { (1.0 - vec_len / sum_mag).max(0.0) } else { 0.0 };
+        foam = foam.max((0.35 * shear).min(0.45) * smooth((sum[3] / 10.0).min(1.0)));
+        Flow { x: sum[0] / sum[3], y: sum[1] / sum[3], white: (sum[2] / sum[4]).max(foam).min(1.0) }
     }
 
     // The river at a point: of those within VALLEY of it, the one whose water's edge is nearest.

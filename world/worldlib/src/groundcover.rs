@@ -1051,15 +1051,32 @@ fn cover_in(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, only: Option<[f64
                 } else {
                     continue;
                 }
-            } else if wet || (swamp && h < water + 14.0 && house > 380.0) {
-                // the water's edge: reeds, mostly in the swamp
-                let p = if swamp { 0.34 } else { 0.07 };
-                if r >= p || clump < 0.45 {
-                    continue;
+            } else if wet || (h < water + 18.0 && house > 380.0 && (swamp || r < 0.24 || (h < water + 10.0 && r > 0.88))) {
+                // the water's edge: reeds, cattails and river pebbles along banks and lake coves
+                if !swamp && h >= water - 4.0 && h < water + 10.0 && r > 0.88 {
+                    kind = PEBBLE;
+                    size = 2.5 + 5.0 * s * s;
+                    col = Color::WHITE;
+                } else {
+                    let p = if swamp { 0.34 } else if wet { 0.19 } else { 0.19 * (1.0 - ((h - water - 3.0) / 15.0).max(0.0).min(1.0)) };
+                    let min_clump = if swamp { 0.45 } else { 0.42 };
+                    if r >= p || clump < min_clump {
+                        continue;
+                    }
+                    kind = REED;
+                    size = 22.0 + 12.0 * s;
+                    col = blend(ground, Color::rgb(112, 140, 66), 0.7);
                 }
-                kind = REED;
-                size = 22.0 + 12.0 * s;
-                col = blend(ground, Color::rgb(112, 140, 66), 0.7);
+            } else if !dry && house > 380.0 && h >= water + 2.0 && h < water + 32.0 && r < 0.22 {
+                // lush ferns and damp tall grass lining riverbanks and lakeshores
+                if r < 0.09 {
+                    kind = FERN;
+                    size = 10.0 + 9.0 * s;
+                    col = blend(ground, Color::rgb(68, 114, 48), 0.75);
+                } else {
+                    kind = MEADOW;
+                    size = 10.0 + 7.0 * s;
+                }
             } else if dry {
                 if r < 0.015 + 0.20 * ((clump - 0.5) * 3.0).max(0.0).min(1.0) {
                     kind = DRY;

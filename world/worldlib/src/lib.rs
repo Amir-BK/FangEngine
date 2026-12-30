@@ -291,6 +291,7 @@ mod roadsigns;
 pub mod traffic;
 pub mod walker; // a step on foot as the multiplayer server and its clients take it
 pub mod waves;
+pub mod waterfauna;
 pub mod weather_sounds;
 pub mod windsock;
 pub mod world;

@@ -63,7 +63,8 @@ impl Brink {
         let side = (i as f64) * COLUMN;
         let out = 4.0 + 18.0 * self.chance(i, 0x51);
         if side.abs() < self.half {
-            (out, self.from - SKIN - 7.0 * self.chance(i, 0x52))
+            let chute = if (i & 1) == 0 { 0.0 } else { 3.5 };
+            (out + chute * 0.4, self.from - SKIN - (9.0 + chute) * self.chance(i, 0x52))
         } else {
             // Stay near water level so rock shoulders tuck into the bank instead of jutting above the grass.
             let t = ((side.abs() - self.half) / SHOULDER).min(1.0);
@@ -222,13 +223,15 @@ pub fn add_ledges(b: &mut Batch, falls: &Vec<Brink>, pal: &Pal, hn: &[f32; 121],
             let wet_wall = ((s0 + s1) * 0.5).abs() < f.half + 24.0;
             for r in 0..4 {
                 let base = if r == 0 {
-                    if wet_wall { 0.72 } else { 0.86 }
+                    if wet_wall { 0.68 } else { 0.86 }
+                } else if r == 1 && wet_wall {
+                    0.40
                 } else if wet_wall {
-                    0.54
+                    0.46
                 } else {
                     0.86
                 };
-                let k = base + (if wet_wall { 0.16 } else { 0.20 }) * f.chance(i * 8 + r as i32, 0x58);
+                let k = base + (if wet_wall { 0.12 } else { 0.20 }) * f.chance(i * 8 + r as i32, 0x58);
                 quad_pts(b, line[0][r], line[1][r], line[1][r + 1], line[0][r + 1], core, shade(pal.rock, k));
             }
         }
@@ -306,18 +309,19 @@ pub fn split(f: &Brink, x: f64, y: f64) -> [Vec<(f64, f64)>; 2] {
     out
 }
 
-// The falling sheets: undulating multi-jet ballistic arcs with a lip roll-over curl and boiling plunge-pool apron.
+// The falling sheets: undulating multi-jet ballistic arcs with a lip roll-over curl, outer spray veil on taller falls, and boiling plunge-pool apron.
 // `put` makes a corner of the water at (x, y), at a height, so white (0 to 1), and gives its number.
 pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Batch, falls: &Vec<Brink>, colour: Color, mut put: F) {
+    const VEIL_ROWS: usize = 6;
     for f in falls {
         let n = (f.half / SHEET_COL).ceil() as i32;
         let phase = (f.key % 97) as f64;
+        let high = (f.from - f.to).max(0.0);
         for i in -n..n {
             let mid = f.at(0.0, ((i as f64) + 0.5) * SHEET_COL);
             if !inside(mid) {
                 continue;
             }
-            let high = (f.from - f.to).max(0.0);
             let mut rows = [[0u32; ROWS]; 2];
             for e in 0..2 {
                 let c = i + e as i32;
@@ -325,24 +329,24 @@ pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Bat
                 let frac = (s.abs() / f.half.max(1.0)).min(1.0);
                 let edge = (1.0 - frac * frac * frac * frac).max(0.0);
                 let wave = 0.5 + 0.5 * ((c as f64) * 1.15 + phase).sin();
-                let jet = 0.55 + 0.45 * wave * (0.6 + 0.8 * f.chance(c, 0x59));
+                let jet = 0.52 + 0.48 * wave * (0.55 + 0.9 * f.chance(c, 0x59));
                 let out = f.lip_out(s) + 4.0;
-                let throw = (20.0 + 0.24 * high) * (0.72 + 0.38 * jet) * (0.55 + 0.45 * edge);
+                let throw = (22.0 + 0.28 * high) * (0.65 + 0.50 * jet) * (0.55 + 0.45 * edge);
                 for r in 0..ROWS {
                     let (a, z, white) = if r == 0 {
-                        (-6.0, f.from, 0.10 + 0.16 * edge)
+                        (-6.0, f.from, 0.12 + 0.16 * edge)
                     } else if r == 1 {
-                        (out * 0.55, f.from - 0.8, 0.36 + 0.18 * jet * edge)
+                        (out * 0.55, f.from - 0.8, 0.38 + 0.20 * jet * edge)
                     } else if r == ROWS - 2 {
-                        (out + throw + 2.5 * (0.6 + 0.4 * jet), f.to + 1.0, 0.96 * (0.65 + 0.35 * edge))
+                        (out + throw + 4.5 * (0.6 + 0.4 * jet), f.to + 1.0, 0.98 * (0.65 + 0.35 * edge))
                     } else if r == ROWS - 1 {
                         // Dive straight beneath the pool surface so no angular apron flap crosses the horizontal water.
-                        (out + throw + 5.0 * (0.6 + 0.4 * jet), f.to - 4.0, 0.85 * edge)
+                        (out + throw + 7.5 * (0.6 + 0.4 * jet), f.to - 4.0, 0.88 * edge)
                     } else {
                         let t = ((r - 2) as f64) / ((ROWS - 4) as f64);
-                        let arch = t.powf(0.85);
+                        let arch = t.powf(0.84);
                         let drop = 0.12 * t + 0.88 * t * t;
-                        let w = (0.38 + 0.56 * t) * (0.80 + 0.20 * jet) * (0.55 + 0.45 * edge);
+                        let w = (0.40 + 0.58 * t) * (0.80 + 0.20 * jet) * (0.55 + 0.45 * edge);
                         (out + throw * arch, f.from - 1.5 - (high + 0.5) * drop, w)
                     };
                     let q = f.at(a, s);
@@ -354,24 +358,57 @@ pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Bat
             for r in 0..(ROWS - 1) {
                 crate::shapes::quad_out(sea, rows[0][r], rows[1][r], rows[1][r + 1], rows[0][r + 1], back, colour);
             }
+            // Secondary outer spray veil on taller falls for layered 3D curtain volume.
+            if high > 85.0 {
+                let mut veil = [[0u32; VEIL_ROWS]; 2];
+                for e in 0..2 {
+                    let c = i + e as i32;
+                    let s = ((c as f64) * SHEET_COL).max(-f.half * 0.94).min(f.half * 0.94);
+                    let frac = (s.abs() / f.half.max(1.0)).min(1.0);
+                    let edge = (1.0 - frac * frac).max(0.0);
+                    let wave = 0.5 + 0.5 * ((c as f64) * 1.15 + phase).sin();
+                    let jet = 0.52 + 0.48 * wave * (0.55 + 0.9 * f.chance(c, 0x59));
+                    let out = f.lip_out(s) + 4.0;
+                    let throw = (22.0 + 0.28 * high) * (0.65 + 0.50 * jet) * (0.55 + 0.45 * edge);
+                    for r in 0..VEIL_ROWS {
+                        let t = (r as f64) / ((VEIL_ROWS - 1) as f64);
+                        let lift = 7.0 + 11.0 * t;
+                        let arch = t.powf(0.80);
+                        let drop = 0.08 + 0.92 * t * t;
+                        let a = out + throw * arch + lift * (0.6 + 0.4 * jet);
+                        let z = (f.from - 3.0 - (high + 2.0) * drop).max(f.to - 2.0);
+                        let w = (0.55 + 0.40 * t) * (0.65 + 0.35 * edge);
+                        let q = f.at(a, s);
+                        veil[e][r] = put(sea, q.0, q.1, z, w);
+                    }
+                }
+                for r in 0..(VEIL_ROWS - 1) {
+                    crate::shapes::quad_out(sea, veil[0][r], veil[1][r], veil[1][r + 1], veil[0][r + 1], back, colour);
+                }
+            }
         }
     }
 }
 
-// The rocks tucked beside the cliff cheeks and upper lip corners of a fall: (x, y, radius, a number of its own) in the chunk's own x and y.
+// The rocks tucked beside the cliff cheeks, upper lip corners, and plunge-pool exit of a fall: (x, y, radius, a number of its own).
 pub fn bank_rocks(falls: &Vec<Brink>) -> Vec<(f64, f64, f64, i32)> {
     let mut out = Vec::new();
     for f in falls {
-        for i in 0..6 {
+        for i in 0..10 {
             let side = if i % 2 == 0 { -1.0 } else { 1.0 };
             let high = ((f.from - f.to) / 130.0).min(1.0);
             let (a, s, r) = if i < 2 {
                 // Anchor one embedded boulder on each upper lip corner to mask the coarse river quad edge.
                 (-10.0 + 10.0 * f.chance(i, 0x61), side * (f.half + 8.0 + 8.0 * f.chance(i, 0x62)), (26.0 + 10.0 * f.chance(i, 0x63)) * (0.85 + 0.20 * high))
-            } else {
+            } else if i < 6 {
                 let row = ((i - 2) / 2) as f64;
                 let r = (20.0 + 18.0 * f.chance(i, 0x63)) * (0.80 + 0.25 * high);
                 (8.0 + 24.0 * row + 12.0 * f.chance(i, 0x61), side * (f.half + 0.25 * r + 6.0 * f.chance(i, 0x62)), r)
+            } else {
+                // Flanking mossy gorge boulders framing the plunge pool exit without blocking swimmers.
+                let row = ((i - 6) / 2) as f64;
+                let r = (22.0 + 20.0 * f.chance(i, 0x64)) * (0.80 + 0.25 * high);
+                (40.0 + 46.0 * row + 30.0 * f.chance(i, 0x65), side * (f.half + 0.35 * r + 14.0 + 16.0 * f.chance(i, 0x66)), r)
             };
             let q = f.at(a, s);
             if inside(q) {

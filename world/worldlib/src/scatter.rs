@@ -510,15 +510,22 @@ pub fn add_boulders(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], wn: &[
             let (lx, ly) = (((i as f64) + 0.15 + 0.7 * roll(gx, gy, 131)) * 100.0, ((j as f64) + 0.15 + 0.7 * roll(gx, gy, 132)) * 100.0);
             let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
             let h = surf(hn, lx, ly);
-            if surf(wn, lx, ly) < h + 8.0 || !crate::falls::clear(falls, lx, ly) {
+            let deep = surf(wn, lx, ly) - h;
+            if deep < 3.0 || !crate::falls::clear(falls, lx, ly) {
                 continue;
             }
             let white = ctx.fresh.flow(x, y).white;
-            if white < 0.12 || roll(gx, gy, 133) > 0.06 + 0.30 * white || ctx.road_near(x, y) < ROAD_HALF + 170.0 {
+            if ctx.road_near(x, y) < ROAD_HALF + 170.0 {
                 continue;
             }
-            let r = 30.0 + 38.0 * roll(gx, gy, 134) * roll(gx, gy, 135);
-            draw_rock(b, pal, hn, obs, lx, ly, h, x, y, r, gx, gy, detail);
+            if deep >= 8.0 && white >= 0.12 && roll(gx, gy, 133) <= 0.06 + 0.30 * white {
+                let r = 30.0 + 38.0 * roll(gx, gy, 134) * roll(gx, gy, 135);
+                draw_rock(b, pal, hn, obs, lx, ly, h, x, y, r, gx, gy, detail);
+            } else if deep < 38.0 && white >= 0.02 && roll(gx, gy, 133) <= 0.04 {
+                // smaller mossy stream stones in gentle flowing reaches and shallow bars
+                let r = 14.0 + 14.0 * roll(gx, gy, 134);
+                draw_rock(b, pal, hn, obs, lx, ly, h - r * 0.18, x, y, r, gx, gy, detail);
+            }
         }
     }
     b.mat = mat;

@@ -251,8 +251,9 @@ vec3 lk_finish(vec3 c) {
 // ---- WATER: shared by look.frag and far.frag, so that the far lakes and the near ones are one water. ----
 
 // The colour of the water by itself (linear, a surface's albedo): t 0 at the pale rim, 1 where it is deep.
+// Temperate coastal olive-teal shallows deepening to North Atlantic slate-blue.
 vec3 lk_water_albedo(float t) {
-    return mix(lk_linear(vec3(0.40, 0.62, 0.64)), lk_linear(vec3(0.22, 0.45, 0.62)), t) * 0.75;
+    return mix(lk_linear(vec3(0.22, 0.35, 0.32)), lk_linear(vec3(0.07, 0.17, 0.26)), t) * 0.78;
 }
 
 // The bed at the water's edge and under the shallows: wet sand with a few darker stones (linear). The wet ground beside the water is
@@ -260,8 +261,8 @@ vec3 lk_water_albedo(float t) {
 // The colour of water far off, `shore` units inside its shore, and by day with the bright rim of an island's water (`rim`). far.frag and water.frag
 // both take it from here: where the chunks end one goes over into the other, across the middle of a lake too, and any difference is a line there.
 vec3 lk_water_far(float shore, bool rim, vec3 l) {
-    vec3 c = lk_water_albedo(0.3 + 0.7 * smoothstep(0.8, 6.0, shore));
-    return rim ? mix(c, vec3(0.18, 0.62, 0.60) * 0.82, (1.0 - smoothstep(0.2, 5.5, shore)) * smoothstep(0.02, 0.25, l.y)) : c;
+    vec3 c = lk_water_albedo(0.25 + 0.75 * smoothstep(0.8, 6.5, shore));
+    return rim ? mix(c, vec3(0.10, 0.23, 0.20) * 0.72, (1.0 - smoothstep(0.2, 5.0, shore)) * smoothstep(0.02, 0.25, l.y)) : c;
 }
 
 vec3 lk_water_bed(vec2 p, float pixel) {
@@ -269,6 +270,24 @@ vec3 lk_water_bed(vec2 p, float pixel) {
     float b = mix(0.5, lk_noise(p + 7.0, 16.0), clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0));
     vec3 c = lk_linear(vec3(0.65, 0.59, 0.45));
     return c * (0.70 + 0.40 * a + 0.45 * (b - 0.5));
+}
+
+// Dark olive-brown river cobbles, pebbles, and silt variation (linear), distinct from beach sand.
+vec3 lk_river_bed(vec2 p, float pixel) {
+    float a = lk_noise(p + 11.0, 0.5);
+    float b = mix(0.5, lk_noise(p + 23.0, 8.0), clamp(1.6 - 3.2 * pixel * 8.0, 0.0, 1.0));
+    float stone = smoothstep(0.42, 0.78, mix(0.5, lk_noise(p + 5.0, 16.0), clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0)));
+    vec3 silt = lk_linear(vec3(0.26, 0.24, 0.17));
+    vec3 rock = lk_linear(vec3(0.36, 0.35, 0.30));
+    return mix(silt, rock, 0.45 * stone) * (0.72 + 0.38 * a + 0.30 * (b - 0.5));
+}
+
+// Subtle dark olive kelp/seagrass patches and mineral variation on shallow coastal sea beds.
+vec3 lk_sea_bed_tint(vec2 p) {
+    float kelp = smoothstep(0.48, 0.78, lk_noise(p + 41.0, 0.0625) * 0.65 + lk_noise(p + 13.0, 0.25) * 0.35);
+    float sandbar = smoothstep(0.35, 0.75, lk_noise(p + 73.0, 0.03125));
+    vec3 base = mix(vec3(0.92, 0.96, 0.90), vec3(1.06, 1.02, 0.90), sandbar);
+    return mix(base, vec3(0.42, 0.52, 0.36), kelp * 0.65);
 }
 
 // Value noise and its slope for each cell of the lattice: x the value, yz the slope. Repeats as lk_noise does.
@@ -385,9 +404,20 @@ vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
 
 const float LK_SEA_Y = -0.015; // the still level of the sea, renderer units
 
-// How much of a light is left after `path` units of water: red goes first, then green.
+// How much of a light is left after `path` units of water: richer temperate coastal extinction (red first, then green/blue).
 vec3 lk_water_through(float path) {
-    return exp(vec3(-0.017, -0.0058, -0.0044) * path);
+    return exp(vec3(-0.022, -0.0095, -0.0090) * path);
+}
+
+// Freshwater (river and lake) extinction, modulated by turbidity (0 clear creek .. 1 silty rapids/plunge pool).
+vec3 lk_fresh_through(float path, float turbid) {
+    return exp(vec3(-0.028, -0.016, -0.024) * path * (1.0 + 0.85 * turbid));
+}
+
+// Freshwater scatter albedo: mossy olive-amber shallows -> dark pine-slate depth, warmed by suspended silt when turbid.
+vec3 lk_fresh_albedo(float t, float turbid) {
+    vec3 base = mix(lk_linear(vec3(0.22, 0.29, 0.20)), lk_linear(vec3(0.08, 0.15, 0.13)), t);
+    return mix(base, lk_linear(vec3(0.28, 0.26, 0.18)), turbid * 0.55) * 0.78;
 }
 
 // Animated shallow-water caustics: two scrolling ridge-noise nets, band-limited by pixel size and depth (game units).

@@ -170,10 +170,17 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
             }
         }
     }
-    // wet bank and lake bed
+    // wet bank and lake / river bed
     let g = ctx.depth(x, y);
     if g > -WET_BAND {
-        let c2 = wet_shore(c1, g, 60.0, LAKE_SAND, vnoise2(x / 90.0, y / 90.0, 40));
+        let bank = if !ctx.fresh.none {
+            let n = vnoise2(x / 180.0, y / 180.0, 44);
+            let cobble = [0.36 + 0.06 * n, 0.34 + 0.05 * n, 0.28 + 0.04 * n];
+            mix3(LAKE_SAND, cobble, 0.65 + 0.25 * (1.0 - n))
+        } else {
+            LAKE_SAND
+        };
+        let c2 = wet_shore(c1, g, 60.0, bank, vnoise2(x / 90.0, y / 90.0, 40));
         return pal.c(c2);
     }
     pal.c(c1)

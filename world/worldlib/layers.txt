@@ -18,7 +18,7 @@ beds bridge brush deck eztree falls farbuildings fardetail farforest farhouses f
 breakwall civic civicrooms closeups clutter doors doorways flats furniture housechange housewalk indoors interior ladders oldbase oldcivic oldfurniture oldport oldshelves oldyard yardlife wallart oldtrade pieces premises ragged roofcut roofs roomlight roompaint roomuse ruindraw ruins soot spots stairlooks stairs wreck
 airbase airfield barn bunker carbox church church_looks churchyard fishers landing landmarks lighthouse lodge memorial nightlights oldshed outposts parkedcars parks paving port powerline port_cargo port_crane portside
 portside_looks roadsigns samples screens sheds ship signfall sites skilift statues statuepark statuepark_figures statuepark_hall statuepark_poses statuepark_props statuepark_reliefs statuepark_stairs statuepark_trees street terminal things tower town townprops townsign
-transmitter walls waterpoints wharf worldmap
+transmitter walls waterfauna waterpoints wharf worldmap
 
 # A person's body: how it stands, moves and falls.
 layer figure

@@ -740,6 +740,8 @@ struct Scene {
     cloud_haste: f64,               // a scene's `clouds`; else 1
     stage: stagedraw::StageDraw,    // the vehicles of a scene (FANG_SCENE)
     seat: seatdraw::SeatDraw,
+    water_fauna: worldlib::waterfauna::WaterFauna,
+    fauna_verts: Vec<Vertex>,
 }
 
 impl Scene {
@@ -823,6 +825,8 @@ impl Scene {
             cloud_haste: 1.0,
             stage: stagedraw::StageDraw::new(),
             seat: seatdraw::SeatDraw::new(),
+            water_fauna: worldlib::waterfauna::WaterFauna::new(),
+            fauna_verts: Vec::new(),
             dt: 0.0,
         }
     }
@@ -1088,6 +1092,9 @@ impl Scene {
             self.ruins.update(gpu, game); // the houses that have come down (before begin_frame: it uploads)
             self.wires.update(gpu, game);
         }
+        if game.world.sea && !self.again {
+            self.water_fauna.step(&game.world, (game.cam.x, game.cam.y), (game.ch.x, game.ch.y, game.ch.z), game.seconds, self.dt as f64);
+        }
         // one step of the birds: queued here, recorded by begin_frame before the render pass
         if self.birds_n > 0 {
             if self.birds.is_none() {
@@ -1309,6 +1316,15 @@ impl Scene {
         self.clutter.draw(gpu, game);
         self.closeups.draw(gpu, game);
         self.ruins.draw(gpu, game, &self.house_meshes, self.houses.as_ref());
+        if game.world.sea && !self.water_fauna.critters.is_empty() {
+            let mut fb = Batch::new();
+            self.water_fauna.draw(game.ox, game.oy, &mut fb);
+            if fb.triangle_count() > 0 {
+                self.fauna_verts.clear();
+                push_batch(&fb, &mut self.fauna_verts);
+                gpu.draw_dynamic(&self.fauna_verts);
+            }
+        }
         // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
