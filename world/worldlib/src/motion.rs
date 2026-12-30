@@ -168,6 +168,7 @@ pub struct Motion {
     pub load: f32,       // 0..1 carried pack + weapon weight posture factor
     pub brake: f32,      // 0..1 hard-stop brace pulse
     pub hush: f32,       // 0..1 how far the breath is held (survive_steady.rs), or not to be seen: read by exhale() only
+    pub indoors: f32,    // 0..1 smoothed indoor factor (tightens running hustle and calms bounce indoors)
     own: f32,            // where its time began (begin_at)
     sat: f32,            // seconds it has sat or ridden
 }
@@ -257,6 +258,7 @@ impl Motion {
             look_pitch: 0.0,
             load: 0.0,
             hush: 0.0,
+            indoors: 0.0,
             own: 0.0,
             sat: 0.0,
             brake: 0.0,
@@ -464,7 +466,7 @@ impl Character {
                 m.brake = towards(m.brake, 0.0, 6.5 * dt);
             }
             let forward = cos(aside);
-            let goal = (change * 0.00018 + (speed - 100.0).max(0.0) * 0.0005) * forward;
+            let goal = (change * 0.00018 + (speed - 100.0).max(0.0) * 0.00018 * (1.0 - 0.55 * m.indoors)) * forward;
             m.lean = towards(m.lean, goal.max(-0.17).min(0.2), 7.0 * dt);
             let turn = wrap_angle(yaw - m.heading) / dt;
             let into = -turn.max(-6.0).min(6.0) * (speed / 185.0).min(1.3) * 0.035;
@@ -512,6 +514,8 @@ impl Character {
         if !self.lively() {
             return;
         }
+        let inside = if world.indoors(self.x, self.y, self.z + 30.0) { 1.0 } else { 0.0 };
+        self.motion.indoors = towards(self.motion.indoors, inside, 5.0 * dt);
         let upm = self.units_per_metre;
         // a stair lifts the figure at once: the hips come after
         let rise = (self.z - self.motion.height) as f32;
@@ -743,6 +747,47 @@ impl Character {
         } else {
             p.copy_from(&self.anim.pose);
         }
+        if !self.swimming && !self.climbing && !self.motion.dead && self.crouch < 0.99 {
+            let jog_share = if self.gait == rigdata::CLIP_JOG {
+                self.anim.weight()
+            } else if self.anim.previous() == rigdata::CLIP_JOG {
+                1.0 - self.anim.weight()
+            } else {
+                0.0
+            };
+            let sprint_share = if self.gait == rigdata::CLIP_SPRINT {
+                self.anim.weight()
+            } else if self.anim.previous() == rigdata::CLIP_SPRINT {
+                1.0 - self.anim.weight()
+            } else {
+                0.0
+            };
+            let run_share = (jog_share + sprint_share).min(1.0) * (1.0 - self.crouch);
+            if run_share > 0.001 {
+                let sync_gait = if self.gait == rigdata::CLIP_JOG || self.gait == rigdata::CLIP_SPRINT {
+                    self.gait
+                } else {
+                    rigdata::CLIP_JOG
+                };
+                let mut wp = self.anim.phase() - rigdata::CLIP_SYNC[sync_gait] + rigdata::CLIP_SYNC[rigdata::CLIP_WALK];
+                wp = wp - wp.floor();
+                let walk_clip = &self.clips[rigdata::CLIP_WALK];
+                let walk_t = wp * (walk_clip.frames as f32) / walk_clip.fps;
+                let mut walk_p = Pose::new(rigdata::BONES);
+                walk_clip.sample(walk_t, &mut walk_p);
+                let slow_jog = 1.0 - smooth((self.speed - 90.0) / 95.0);
+                let ind = self.motion.indoors;
+                let jog_w = (0.28 + 0.22 * slow_jog + 0.18 * ind).min(0.58);
+                let spr_w = (0.14 + 0.14 * ind).min(0.32);
+                let walk_blend = (jog_share * jog_w + sprint_share * spr_w) * (1.0 - self.crouch);
+                let mut blended = Pose::new(rigdata::BONES);
+                Pose::blend(&p, &walk_p, walk_blend, &mut blended);
+                p = blended;
+                // Damp excessive vertical pogo-bounce on hips (stronger indoors where close camera exaggerates bob)
+                let bounce_damp = (0.25 + 0.30 * ind) * run_share;
+                p.root.y += (walk_p.root.y - p.root.y) * bounce_damp;
+            }
+        }
         let idle_share = if self.gait == rigdata::CLIP_IDLE {
             self.anim.weight()
         } else if self.anim.previous() == rigdata::CLIP_IDLE {
@@ -810,9 +855,37 @@ impl Character {
         self.flinch(&mut p);
         self.gesture_body(&mut p);
         let mut held = None;
-        let hold_arms = self.arms.on && !matches!(self.vault.active.map(|v| v.kind), Some(crate::vault::VaultKind::High));
+        // Apply jump torso/legs BEFORE weapon arm IK so both hands stay locked onto rifles/axes in the air
+        self.apply_jump_body(&mut p);
+        let mut arms_eff = self.arms;
+        let hide_for_vault = match self.vault.active.map(|v| v.kind) {
+            Some(crate::vault::VaultKind::High) => true,
+            Some(crate::vault::VaultKind::Hurdle) | Some(crate::vault::VaultKind::Window) => self.arms.two,
+            None => false,
+        };
+        let hold_arms = self.arms.on && !hide_for_vault;
+        if hold_arms && self.vaulting() {
+            arms_eff.lw = 0.0;
+            arms_eff.left = None;
+            arms_eff.two = false;
+        }
+        if hold_arms && (self.airborne() || self.vault.land_t > 0.0) {
+            let dy_air = if self.airborne() { (-(self.vault.vz as f32) / 220.0).max(-1.0).min(1.0) * 0.042 } else { 0.0 };
+            let dy_land = if self.vault.land_t > 0.0 { -0.055 * self.land_envelope() } else { 0.0 };
+            let dy = dy_air + dy_land;
+            if let Some(r) = arms_eff.right.as_mut() {
+                r.grip.y += dy;
+            }
+            if let Some(l) = arms_eff.left.as_mut() {
+                l.grip.y += dy;
+            }
+            if let Some(k) = arms_eff.key.as_mut() {
+                k.at.y += dy;
+            }
+            arms_eff.pitch += dy * 1.4;
+        }
         if hold_arms {
-            held = reach::pose_arms(&self.skel, &mut p, &self.arms, self.motion.rolls);
+            held = reach::pose_arms(&self.skel, &mut p, &arms_eff, self.motion.rolls);
         }
         self.gesture_hands(&mut p);
         if hold_arms {
@@ -886,7 +959,7 @@ impl Character {
             }
         }
 
-        self.apply_jump_vault(&mut p);
+        self.apply_vault_pose(&mut p);
 
         if m.dead {
             let mut fall = Pose::new(rigdata::BONES);
@@ -921,27 +994,47 @@ impl Character {
         }
         let unarmed = if self.arms.on { (1.0 - self.arms.weight).max(0.0) } else { 1.0 };
         if !m.dead && unarmed > 0.01 {
-            // Natural relaxed clavicle drop + outward arm counter-rotation so arms hang clear of the torso/jacket
+            // Natural relaxed clavicle drop; outward arm clearance when standing/walking, inward elbow tuck when running/sprinting
             let cw = unarmed;
             let drop = 0.060 * cw - 0.025 * breath * fast;
             reach::turn(skel, p, SHOULDER_L, about_z(-drop).mul(about_y(0.025 * cw)));
             reach::turn(skel, p, SHOULDER_R, about_z(drop).mul(about_y(-0.025 * cw)));
             let stand_arm = (1.0 - smooth(self.speed / 16.0)) * (1.0 - self.crouch);
-            let out_l = drop + (0.045 + 0.040 * stand_arm) * cw;
-            let out_r = drop + (0.045 + 0.060 * stand_arm) * cw;
-            reach::turn(skel, p, ARM_L[0], about_z(out_l).mul(about_x(-0.04 * stand_arm * cw)));
-            reach::turn(skel, p, ARM_R[0], about_z(-out_r).mul(about_x(0.03 * stand_arm * cw)));
+            let walk_arm = (1.0 - smooth((self.speed - 55.0) / 55.0)) * (1.0 - self.crouch);
+            let run_w = smooth((self.speed - 65.0) / 60.0) * (1.0 - self.crouch);
+            let sprint_w = smooth((self.speed - 210.0) / 60.0) * (1.0 - self.crouch);
+            let ind = m.indoors;
+            let tuck = (0.20 + 0.06 * ind + 0.04 * sprint_w) * run_w * cw;
+            let clear_l = (0.045 * walk_arm + 0.040 * stand_arm) * cw;
+            let clear_r = (0.045 * walk_arm + 0.060 * stand_arm) * cw;
+            let z_l = drop + clear_l - tuck;
+            let z_r = drop + clear_r - tuck;
+            reach::turn(skel, p, ARM_L[0], about_z(z_l).mul(about_x(-0.04 * stand_arm * cw)));
+            reach::turn(skel, p, ARM_R[0], about_z(-z_r).mul(about_x(0.03 * stand_arm * cw)));
             if stand_arm > 0.01 {
                 let sa = stand_arm * cw;
                 reach::turn(skel, p, ARM_L[1], about_x(-0.14 * sa).mul(about_z(-0.03 * sa)));
                 reach::turn(skel, p, ARM_R[1], about_x(-0.20 * sa).mul(about_z(0.04 * sa)));
             }
+            if run_w > 0.01 {
+                let rw = run_w * cw;
+                // Forearms pump cleanly forward/inward instead of bowing out sideways
+                reach::turn(skel, p, ARM_L[1], about_z(-0.10 * rw).mul(about_x((-0.10 - 0.06 * ind) * rw)));
+                reach::turn(skel, p, ARM_R[1], about_z(0.10 * rw).mul(about_x((-0.10 - 0.06 * ind) * rw)));
+                // Un-hunch upper thoracic spine into a strong, alert athletic posture (especially upright indoors)
+                let lift = (1.0 - 0.35 * sprint_w) * rw;
+                reach::turn(skel, p, SPINE1, about_x((-0.07 - 0.04 * ind) * lift));
+                reach::turn(skel, p, SPINE2, about_x((-0.10 - 0.05 * ind) * lift));
+                reach::turn(skel, p, NECK, about_x((0.10 + 0.05 * ind) * lift));
+            }
         }
         if !m.dead && self.speed > 6.0 && unarmed > 0.01 {
-            // Athletic locomotion biomechanics: pelvis/ribcage counter-twist, Trendelenburg hip list, clavicle stride swing
+            // Athletic locomotion biomechanics: phase-synced pelvis/ribcage counter-twist, Trendelenburg hip list, clavicle stride swing
             let move_w = smooth(self.speed / 45.0) * (1.0 - self.crouch * 0.5);
-            let us = unarmed;
-            let sw = sin(TWO_PI * self.anim.phase());
+            let clip_damp = 1.0 - 0.45 * smooth((self.speed - 70.0) / 70.0);
+            let us = unarmed * clip_damp;
+            let sync = if self.gait < rigdata::CLIPS { rigdata::CLIP_SYNC[self.gait] } else { 0.0 };
+            let sw = sin(TWO_PI * (self.anim.phase() - sync));
             let sprint_mul = if self.speed > 200.0 { 1.35 } else { 1.0 };
             reach::turn(skel, p, 0, about_y(0.065 * sw * move_w * us).mul(about_z(0.032 * sw * move_w * us)));
             reach::turn(skel, p, SPINE0, about_z(-0.030 * sw * move_w * us));
