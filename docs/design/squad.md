@@ -45,7 +45,7 @@ An order (`Order`) is the same thing whether it comes from the pointer, the bot 
 ## Checks and tuning
 
 `survivalcheck squad` (in `check-survival`) asks for a way from the truck to everybody, that nobody is seen at the start, and that the bot can play the mission to an end. `GAMES=n` plays n missions and `TRACE=1` prints one.
-The bot won 22 of 27, mostly with one to three of the four alive. That is a bot which neither waits in ambush nor uses the gap in the north; how hard it is for a person is not known.
+The bot won 31 of 36, mostly with one to three of the four alive. That is a bot which neither waits in ambush nor uses the gap in the north; how hard it is for a person is not known.
 
 `FANG_CMD="squad auto"` lets the bot play in the full game, for pictures and films.
 
