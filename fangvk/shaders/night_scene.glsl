@@ -19,26 +19,70 @@ vec3 nt_fire(float much, float d2, float reach, float facing) {
     return vec3(1.0, 0.40, 0.11) * (much * facing * fade * fade * 5.5 / (1.0 + 0.45 * d2));
 }
 
-// A lamp in a room below ground (the bunker's): its strength is what is under -2, or under -4 if it is a red one. Walls do not stop it.
-vec3 nt_room_lamp(float w, vec3 to, vec3 n) {
+// A lamp in a room below ground (the bunker's): its strength is what is under -2, or under -4 if it is a red one.
+vec3 nt_room_lamp(vec3 lamp_pos, float w, vec3 to, vec3 n, bool has_rect, vec4 rect, float storey_h, float z_pos) {
+#ifdef ROOM_SCOPE
+    float gate = has_rect ? rl_bunker_eval(lamp_pos, rect, storey_h, z_pos) : 1.0;
+    if (gate <= 0.001) {
+        return vec3(0.0);
+    }
+#else
+    float gate = 1.0;
+#endif
     float d2 = dot(to, to);
     bool red = w < -3.5;
     float fade = max(1.0 - d2 / (red ? 12.0 : 25.0), 0.0);
     float facing = clamp((dot(n, to * inversesqrt(max(d2, 1.0e-6))) + 0.45) / 1.45, 0.0, 1.0);
-    return (red ? vec3(1.0, 0.13, 0.06) : vec3(1.0, 0.80, 0.52)) * ((-w - (red ? 4.0 : 2.0)) * facing * fade * fade * 2.0 / (1.0 + 0.45 * d2));
+    return (red ? vec3(1.0, 0.13, 0.06) : vec3(1.0, 0.80, 0.52)) * (gate * (-w - (red ? 4.0 : 2.0)) * facing * fade * fade * 2.0 / (1.0 + 0.45 * d2));
+}
+
+// 5-tap PCF shadow lookup for the active car headlamps / player flashlight.
+float nt_spot_shadow(vec3 pos, vec3 n) {
+#ifdef SPOT_SHADOW
+    if (lk.spot_info.x < 0.5) {
+        return 1.0;
+    }
+    vec4 s = lk.spot_vp * vec4(pos + n * 0.035, 1.0);
+    if (s.w <= 0.0) {
+        return 1.0;
+    }
+    vec3 uvw = s.xyz / s.w;
+    if (uvw.x <= 0.0 || uvw.x >= 1.0 || uvw.y <= 0.0 || uvw.y >= 1.0 || uvw.z <= 0.0 || uvw.z >= 1.0) {
+        return 1.0;
+    }
+    float t = lk.spot_info.y;
+    float z = uvw.z - 0.0008;
+    float sum = texture(u_spot, vec3(uvw.xy, z));
+    sum += texture(u_spot, vec3(uvw.xy + vec2(t, 0.0), z));
+    sum += texture(u_spot, vec3(uvw.xy - vec2(t, 0.0), z));
+    sum += texture(u_spot, vec3(uvw.xy + vec2(0.0, t), z));
+    sum += texture(u_spot, vec3(uvw.xy - vec2(0.0, t), z));
+    return sum * 0.2;
+#else
+    return 1.0;
+#endif
 }
 
 // The fires and the lamps below ground alone, for the rooms of a house.
 vec3 nt_fires(vec3 pos, vec3 n) {
     vec3 sum = vec3(0.0);
     int count = int(day.amb_below.w + 0.5);
+    bool has_rect = false;
+    vec4 rect = vec4(0.0);
+    float storey_h = 0.0;
+    float z_pos = 0.0;
+#ifdef ROOM_SCOPE
+    if (count > 0) {
+        has_rect = rl_bunker_rect(pos, rect, storey_h, z_pos);
+    }
+#endif
     for (int i = 0; i < count; i++) {
         if (day.lamp[i].w > 5.5) {
             vec3 to = day.lamp[i].xyz - pos;
             float d2 = dot(to, to);
             sum += nt_fire(day.lamp[i].w - 6.0, d2, 5.0, clamp((dot(n, to * inversesqrt(max(d2, 1.0e-6))) + 0.35) / 1.35, 0.0, 1.0));
         } else if (day.lamp[i].w < -1.5) {
-            sum += nt_room_lamp(day.lamp[i].w, day.lamp[i].xyz - pos, n);
+            sum += nt_room_lamp(day.lamp[i].xyz, day.lamp[i].w, day.lamp[i].xyz - pos, n, has_rect, rect, storey_h, z_pos);
         }
     }
     return sum * (0.95 / day.zenith.w);
@@ -48,10 +92,19 @@ vec3 nt_fires(vec3 pos, vec3 n) {
 vec3 nt_lamps(vec3 pos, vec3 n) {
     vec3 sum = vec3(0.0);
     int count = int(day.amb_below.w + 0.5);
+    bool has_rect = false;
+    vec4 rect = vec4(0.0);
+    float storey_h = 0.0;
+    float z_pos = 0.0;
+#ifdef ROOM_SCOPE
+    if (count > 0) {
+        has_rect = rl_bunker_rect(pos, rect, storey_h, z_pos);
+    }
+#endif
     for (int i = 0; i < count; i++) {
         vec3 to = day.lamp[i].xyz - pos;
         if (day.lamp[i].w < -1.5) {
-            sum += nt_room_lamp(day.lamp[i].w, to, n);
+            sum += nt_room_lamp(day.lamp[i].xyz, day.lamp[i].w, to, n, has_rect, rect, storey_h, z_pos);
             continue;
         }
         bool porch = day.lamp[i].w < 0.0;
@@ -85,7 +138,7 @@ vec3 nt_lamps(vec3 pos, vec3 n) {
     return sum * (0.95 / day.zenith.w);
 }
 
-// The torch of the player: a bright middle and a wide faint rim. It has no shadows: its light comes from beside the eye.
+// The torch of the player: a bright middle and a wide faint rim, shadowed by u_spot when active.
 vec3 nt_torch(vec3 pos, vec3 n) {
     vec3 v = pos - day.car.xyz;
     float d = length(v);
@@ -97,12 +150,13 @@ vec3 nt_torch(vec3 pos, vec3 n) {
     float beam = 0.82 * smoothstep(0.925, 0.985, c) + 0.18 * smoothstep(0.78, 0.95, c);
     float facing = clamp((dot(n, -u) + 0.25) / 1.25, 0.0, 1.0);
     float far = 1.0 - d / 16.0;
+    float spot = nt_spot_shadow(pos, n);
     // what it throws back lights a little of what stands close by, so that nobody bites unseen
     float halo = 0.045 * max(1.0 - d / 3.5, 0.0);
-    return nt_emit(vec3(1.0, 0.93, 0.80) * ((beam * facing * far * 4.6 * min(0.34 + 0.20 * d, 1.0) / (1.0 + 0.07 * d * d) + halo) * day.car.w));
+    return nt_emit(vec3(1.0, 0.93, 0.80) * ((beam * facing * far * 4.6 * spot * min(0.34 + 0.20 * d, 1.0) / (1.0 + 0.07 * d * d) + halo) * day.car.w));
 }
 
-// Two beams from the front of the car, a little downwards.
+// Two beams from the front of the car, a little downwards, shadowed by u_spot when active.
 vec3 nt_headlamps(vec3 pos, vec3 n) {
     if (day.car.w <= 0.0) {
         return vec3(0.0);
@@ -129,7 +183,10 @@ vec3 nt_headlamps(vec3 pos, vec3 n) {
         float far = 1.0 - d / 18.0;
         sum += beam * facing * far * 4.6 / (1.0 + 0.14 * d);
     }
-    return nt_emit(vec3(1.0, 0.92, 0.76) * (sum * day.car.w));
+    if (sum <= 0.0) {
+        return vec3(0.0);
+    }
+    return nt_emit(vec3(1.0, 0.92, 0.76) * (sum * nt_spot_shadow(pos, n) * day.car.w));
 }
 
 // Combined diffuse + wet-reflection street lamp pass sharing distance and direction math.
@@ -137,11 +194,20 @@ void nt_lamps_wet(vec3 pos, vec3 n, vec3 view, float wet, float gloss, out vec3 
     diff_sum = vec3(0.0);
     spec_sum = vec3(0.0);
     int count = int(day.amb_below.w + 0.5);
+    bool has_rect = false;
+    vec4 rect = vec4(0.0);
+    float storey_h = 0.0;
+    float z_pos = 0.0;
+#ifdef ROOM_SCOPE
+    if (count > 0) {
+        has_rect = rl_bunker_rect(pos, rect, storey_h, z_pos);
+    }
+#endif
     vec3 r = reflect(view, n);
     for (int i = 0; i < count; i++) {
         vec3 to = day.lamp[i].xyz - pos;
         if (day.lamp[i].w < -1.5) {
-            diff_sum += nt_room_lamp(day.lamp[i].w, to, n);
+            diff_sum += nt_room_lamp(day.lamp[i].xyz, day.lamp[i].w, to, n, has_rect, rect, storey_h, z_pos);
             continue;
         }
         float d2 = dot(to, to);
