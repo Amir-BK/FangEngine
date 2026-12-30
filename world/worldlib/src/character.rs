@@ -31,6 +31,7 @@ use crate::ladders::Hold;
 use crate::motion::Motion;
 use crate::housewalk::Way;
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR};
+use crate::peek::Peek;
 use crate::people;
 use crate::rig::Held;
 use crate::skydive;
@@ -189,13 +190,14 @@ struct PoseCache {
     motion_survival: bool,
     motion_lean: f32,
     motion_roll: f32,
+    motion_indoors: f32,
     motion_dead: bool,
     arms: Overlay,
 }
 
 impl PoseCache {
     fn empty() -> PoseCache {
-        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_dead: false, arms: Overlay::none() }
+        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_indoors: 0.0, motion_dead: false, arms: Overlay::none() }
     }
 }
 
@@ -219,6 +221,7 @@ pub struct Character {
     pub sneaking: bool,
     pub prone: f32, // 0 up .. 1 flat on the ground (lying.rs)
     pub lie: Lie,
+    pub peek: Peek, // leaning out to a side (peek.rs)
     pub crouch: f32, // 0 upright .. 1 full stealth crouch
     pub gait: usize,
     pub(crate) skel: Skeleton,
@@ -284,7 +287,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), vault: crate::vault::VaultState::new(), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), peek: Peek::none(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), vault: crate::vault::VaultState::new(), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
     }
 
     pub fn set_wind(&mut self, wx: f32, wy: f32) {
@@ -414,6 +417,7 @@ impl Character {
         self.back = false;
         self.sneaking = false;
         self.crouch = 0.0;
+        self.peek = Peek::none();
         self.stand_up_now();
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
@@ -1242,7 +1246,7 @@ impl Character {
             }
         }
         let lively = self.lively();
-        let can_cache = self.hang <= 0.0 && self.prone <= 0.0 && !self.airborne() && !self.vaulting() && self.vault.land_t <= 0.0; // (a lying figure moves by itself: the breath, the gun, the slope)
+        let can_cache = self.peek.out == 0.0 && self.hang <= 0.0 && self.prone <= 0.0 && !self.airborne() && !self.vaulting() && self.vault.land_t <= 0.0; // (a lying figure moves by itself: the breath, the gun, the slope)
         if can_cache
             && self.pose_cache.valid
             && !self.mats.is_empty()
@@ -1261,6 +1265,7 @@ impl Character {
             && self.pose_cache.motion_survival == self.motion.survival
             && self.pose_cache.motion_lean == self.motion.lean
             && self.pose_cache.motion_roll == self.motion.roll
+            && self.pose_cache.motion_indoors == self.motion.indoors
             && self.pose_cache.motion_dead == self.motion.dead
             && same_overlay(&self.pose_cache.arms, &self.arms)
         {
@@ -1287,11 +1292,23 @@ impl Character {
             if self.crouch > 0.0 {
                 self.apply_stealth(&mut p);
             }
-            if self.arms.on && !matches!(self.vault.active.map(|v| v.kind), Some(crate::vault::VaultKind::High)) {
-                reach::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
+            self.apply_jump_body(&mut p);
+            let hide_for_vault = match self.vault.active.map(|v| v.kind) {
+                Some(crate::vault::VaultKind::High) => true,
+                Some(crate::vault::VaultKind::Hurdle) | Some(crate::vault::VaultKind::Window) => self.arms.two,
+                None => false,
+            };
+            if self.arms.on && !hide_for_vault {
+                let mut arms_eff = self.arms;
+                if self.vaulting() {
+                    arms_eff.lw = 0.0;
+                    arms_eff.left = None;
+                    arms_eff.two = false;
+                }
+                reach::pose_arms(&self.skel, &mut p, &arms_eff, [0.0; 2]);
             }
             self.apply_land_compression(&mut p);
-            self.apply_jump_vault(&mut p);
+            self.apply_vault_pose(&mut p);
             if self.hang > 0.0 {
                 self.hang_pose(&mut p);
             }
@@ -1340,6 +1357,7 @@ impl Character {
                 motion_survival: self.motion.survival,
                 motion_lean: self.motion.lean,
                 motion_roll: self.motion.roll,
+                motion_indoors: self.motion.indoors,
                 motion_dead: self.motion.dead,
                 arms: self.arms,
             };
@@ -1681,7 +1699,7 @@ impl Boom {
 
     // Where the eye of somebody who looks down sights is, kept off walls as the boom's pivot is.
     pub fn eye(world: &World, ch: &Character) -> [f64; 3] {
-        let p = [ch.x, ch.y, ch.lowered(ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64), lying::EYE_UP)];
+        let p = ch.aloft(ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64), lying::EYE_UP);
         if world.houses { world.stand_off(p, WALL_GAP + 0.1) } else { p }
     }
 
@@ -1777,13 +1795,15 @@ impl Boom {
         let z = self.zoom;
         let mut back = BOOM_BACK + (NEAR_BACK - BOOM_BACK) * z;
         let (near_right, near_up, near_pivot) = if self.shoulder { (AIM_RIGHT, AIM_UP, AIM_PIVOT) } else { (NEAR_RIGHT, NEAR_UP, NEAR_PIVOT) };
-        if self.shoulder_cur != self.shoulder_want {
+        // (who leans out looks past that side, whichever shoulder was chosen)
+        let shoulder = if ch.peek.out < -0.1 { -1.0 } else if ch.peek.out > 0.1 { 1.0 } else { self.shoulder_want };
+        if self.shoulder_cur != shoulder {
             if snap {
-                self.shoulder_cur = self.shoulder_want;
+                self.shoulder_cur = shoulder;
             } else {
-                self.shoulder_cur += (self.shoulder_want - self.shoulder_cur) * (10.0 * dt).min(1.0);
-                if (self.shoulder_want - self.shoulder_cur).abs() < 0.002 {
-                    self.shoulder_cur = self.shoulder_want;
+                self.shoulder_cur += (shoulder - self.shoulder_cur) * (10.0 * dt).min(1.0);
+                if (shoulder - self.shoulder_cur).abs() < 0.002 {
+                    self.shoulder_cur = shoulder;
                 }
             }
         }
@@ -1880,7 +1900,9 @@ impl Boom {
             pa = pa.max(world.water(ch.x, ch.y) + WATER_PIVOT);
         }
         // beside a house the camera needs more room than the body
-        let off = if world.houses { world.stand_off([ch.x, ch.y, pa], WALL_GAP + 0.1) } else { [ch.x, ch.y, pa] };
+        let aside = ch.peek.aside();
+        let over = [ch.x + aside[0], ch.y + aside[1], pa];
+        let off = if world.houses { world.stand_off(over, WALL_GAP + 0.1) } else { over };
         let (px, py) = (off[0], off[1]);
         let ca = pa + up as f64;
         if world.houses {
@@ -1997,7 +2019,7 @@ impl Boom {
         let mut pitch = atan2((pa - alt) as f32, h);
         if world.houses {
             let out = ((back * back + right * right + up * up) as f32).sqrt() * reach;
-            let (hx, hy, hz) = (x - ch.x, y - ch.y, alt - ch.z - HEAD_AT + 11.0 * ch.crouch as f64);
+            let (hx, hy, hz) = (x - over[0], y - over[1], alt - ch.z - HEAD_AT + 11.0 * ch.crouch as f64);
             if out < HIDE_NEAR || (ch.prone <= 0.0 && hx * hx + hy * hy + hz * hz < IN_HEAD * IN_HEAD) {
                 self.close = true;
             } else if out > SHOW_FAR {

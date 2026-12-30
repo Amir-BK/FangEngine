@@ -32,7 +32,7 @@ fn start_seeing(seed: u32, view: i32) -> (Game, bool) {
     start_as(seed, view, ROYALE)
 }
 
-fn start_as(seed: u32, view: i32, mode: mode::Mode) -> (Game, bool) {
+pub(crate) fn start_as(seed: u32, view: i32, mode: mode::Mode) -> (Game, bool) {
     let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
     g.world.set_detail(16);
     g.world.radius = view;
@@ -390,6 +390,7 @@ fn idle(c: &mut Check) {
     let mut long: f64 = 0.0;
     let mut bad: Vec<String> = Vec::new();
     let mut shot = 0;
+    let (mut gas_deaths, mut total_deaths) = (0, 0);
     for seed in [4, 5, 6] {
         let (mut g, _) = start(seed);
         // (one where he came down, whom the circle may take; two in the middle of the town, where the others come)
@@ -399,10 +400,22 @@ fn idle(c: &mut Check) {
         }
         let mut frames = 0;
         let mut most = 0;
+        let mut counted: Vec<u32> = Vec::new();
         while frames < 30 * 730 && round(&g).winner.is_none() {
             run_on(&mut g, 30, 0);
             frames += 30;
             most = most.max(survival(&g).npcs.list.len() + survival(&g).foes.list.len() + survival(&g).npcs.comes.on as usize);
+            let s = survival(&g);
+            for n in s.npcs.list.iter().filter(|n| n.dead) {
+                if !counted.contains(&n.id) {
+                    counted.push(n.id);
+                    total_deaths += 1;
+                    let p = n.place();
+                    if n.killer == 0 && round(&g).outside(p[0], p[1]).is_some() {
+                        gas_deaths += 1;
+                    }
+                }
+            }
         }
         let r = round(&g);
         long = long.max(r.t);
@@ -422,6 +435,7 @@ fn idle(c: &mut Check) {
     }
     c.line(bad.is_empty() && long <= 730.0, &format!("a round with a player who stands idle ends with one winner, at the latest after {:.0} s, and nobody else comes{}", long, bad.iter().map(|s| format!("; {}", s)).collect::<String>()));
     c.line(shot >= 1, &format!("who killed him is told: a bot with its name, level and weapon ({} of 3)", shot));
+    c.line(gas_deaths <= 15, &format!("most bot deaths are from combat, not the gas ({} of {} died outside the circle)", gas_deaths, total_deaths));
 }
 
 // The player where he came down when he was put out at the far coast, unseen: the bots at the other side, farther than zombies and people wake elsewhere, walk and fight.

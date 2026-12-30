@@ -2,7 +2,8 @@
 //   posecheck [WEAPON]              checks every weapon, way of looking, gait and moment of a blow against the limits below
 //   posecheck sheet WEAPON [WHAT]   a picture (FANG v2 frames, bridge/snapshot.mjs): the figure from behind, a front quarter, its right and
 //                                   above. WEAPON: a name of NAMES below. WHAT: blow (default), blow2 (the second
-//                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak)
+//                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak),
+//                                   lean (out to the left, aimed so, half, half to the right, all the way, crouched left and right, not aimed)
 //                                   lie, lieup, crawl, flat: lying down (see lying_sheet)
 //   posecheck sheet looks           the states of dress, rich figure and clay: columns a T-shirt; no top and no trousers; a vest over
 //                                   nothing, a T-shirt, a hoodie, a jacket, a jacket with a hiking pack; a vest over a jacket, running.
@@ -856,6 +857,11 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
             if what == "load" {
                 d.reload = (c as f32) / 7.0;
             }
+            if what == "lean" {
+                d.raised = c != 0 && c != 7;
+                d.sneak = c == 5 || c == 6;
+                f.ch.peek.out = [-1.0, -1.0, -0.5, 0.5, 1.0, -1.0, 1.0, 1.0][c];
+            }
             let settle = 70 + if what == "hold" { (c as i32 % 2) * 17 } else { 0 };
             for _i in 0..settle {
                 last = Some(f.step(w, &d));
@@ -1002,7 +1008,7 @@ fn lying_sheet(w: u8, what: &str) {
 
 // Jumping and vaulting (WHAT): jump, hurdle, vault, window. Six moments across the arc,
 // four angles each, with a ground line and a reference fence/sill bar at the obstacle height.
-fn vault_sheet(what: &str) {
+fn vault_sheet(w: u8, what: &str) {
     const COLUMNS: usize = 6;
     let mut r = Renderer::new(W, H);
     r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
@@ -1030,6 +1036,30 @@ fn vault_sheet(what: &str) {
             let mut ch = Character::new();
             dress_for_sheet(&mut ch);
             ch.animate(0.0);
+            let mut stance_opt = None;
+            if w != weapon::FISTS {
+                let mut blend = survive_held::StanceBlend::new();
+                let holding = survive_held::Holding {
+                    weapon: w,
+                    aim: Vec3::new(0.0, 0.0, 1.0),
+                    raised: true,
+                    reload: -1.0,
+                    swung: 10.0,
+                    swings: 0,
+                    met: false,
+                    shot: 10.0,
+                    upm: ch.units_per_metre(),
+                    speed: 185.0,
+                    sprint: false,
+                    crouch: 0.0,
+                    phase: 0.0,
+                    time: 0.0,
+                    on: [None; SLOTS],
+                };
+                let (_, stance) = survive_held::arms_now(&mut blend, holding, 0.0, 0.0, 1.0 / 60.0, true);
+                ch.arms = stance.arms;
+                stance_opt = Some(stance);
+            }
             worldlib::vault::pose_sheet_state(&mut ch, what, moments[c]);
             ch.pose(0.0, 0.0);
             let k = 0.01 * ch.units_per_metre();
@@ -1047,6 +1077,25 @@ fn vault_sheet(what: &str) {
                 // Model sits at its true (x=0, z=foot_off, y=y_off) relative to the scene origin (obstacle at y=0, ground at z=0)
                 let fig_m = base.mul(&Mat4::translation(Vec3::new(0.0, foot_off, y_off))).mul(&Mat4::rotation_y(PI)).mul(&Mat4::scaling(k));
                 draw_figure(&mut r, &ch, &fig_m);
+                if let Some(st) = stance_opt {
+                    let hide_w = match ch.vault.active.map(|v| v.kind) {
+                        Some(worldlib::vault::VaultKind::High) => true,
+                        Some(worldlib::vault::VaultKind::Hurdle) | Some(worldlib::vault::VaultKind::Window) => ch.arms.two,
+                        None => false,
+                    };
+                    if !hide_w && ch.bones().len() > survive_held::HAND_R {
+                        let bones = ch.bones();
+                        let wrist = bones[survive_held::HAND_R].transform_point(Vec3::ZERO);
+                        let along = bones[survive_held::HAND_R].transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+                        let grip = fig_m.transform_point(wrist + along * survive_held::PALM);
+                        let fwd = fig_m.transform_dir(st.forward).normalized();
+                        let up_w = fig_m.transform_dir(st.up).normalized();
+                        let mut wb = Batch::new();
+                        survive_held::build_scaled(&mut wb, w, grip, fwd, up_w, scale);
+                        wb.finish();
+                        r.draw_batch(&wb, Vec3::ZERO);
+                    }
+                }
                 if row != 3 {
                     let mut o = Batch::new();
                     let ink = Color::rgb(70, 60, 50);
@@ -1083,6 +1132,84 @@ fn vault_sheet(what: &str) {
                             o.add_tri_pts(bl, tr, br, bar);
                             o.add_tri_pts(bl, tl, tr, bar);
                         }
+                    }
+                    o.finish();
+                    r.draw_batch(&o, Vec3::ZERO);
+                }
+            }
+        }
+        host.present(&r.fb);
+    }
+}
+
+// Running, indoor hustle, and sprinting (WHAT): run, indoor, sprint. Eight moments across a stride cycle,
+// four angles each: behind (close indoor camera angle), front quarter, side profile, above.
+fn run_sheet(what: &str) {
+    const COLUMNS: usize = 8;
+    let mut r = Renderer::new(W, H);
+    r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
+    r.ambient = 0.5;
+    r.fog_color = Color::rgb(186, 200, 214);
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let pitch = 10.0f32 * PI / 180.0;
+    r.camera.fov_y = 20.0 * PI / 180.0;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    let dist = 16.0f32;
+    r.camera.position = Vec3::new(0.0, fang::math::sin(pitch), fang::math::cos(pitch)) * dist;
+    let up = Vec3::new(0.0, fang::math::cos(pitch), -fang::math::sin(pitch));
+    let tall = 2.0 * dist * fang::math::tan(r.camera.fov_y * 0.5);
+    let wide = tall * W as f32 / H as f32;
+    let scale = tall / 4.0 / 1.15;
+    let speed = if what == "sprint" { 290.0f32 } else { 185.0f32 };
+    let indoor = if what == "indoor" { 1.0f32 } else { 0.0f32 };
+    let clip = if what == "sprint" { rigdata::CLIP_SPRINT } else { rigdata::CLIP_JOG };
+    let cycle_s = (rigdata::CLIP_FRAMES[clip] as f32) / rigdata::CLIP_FPS;
+    let natural = rigdata::CLIP_SPEED[clip];
+    let mut host = Host::new(W, H);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(186, 200, 214));
+        for c in 0..COLUMNS {
+            let mut ch = Character::new();
+            dress_for_sheet(&mut ch);
+            ch.motion.survival = true;
+            ch.motion.indoors = indoor;
+            ch.speed = speed;
+            // Warm up through clip transition so weight == 1.0 in target gait
+            for _i in 0..30 {
+                ch.animate(1.0 / 60.0);
+            }
+            let rate = (speed / (natural * ch.units_per_metre())).max(0.5).min(1.3);
+            let target_t = (c as f32) / (COLUMNS as f32) * cycle_s / rate;
+            let steps = ((target_t / (1.0 / 120.0)).round() as usize).max(0);
+            for _i in 0..steps {
+                ch.animate(1.0 / 120.0);
+            }
+            ch.pose(0.0, 0.0);
+            let k = 0.01 * ch.units_per_metre();
+            for row in 0..4 {
+                // behind, front quarter, side (right), above
+                let turn = [PI, -0.5, PI * 0.5, PI][row];
+                let at = Vec3::new(((c as f32) + 0.5) / COLUMNS as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.90) / 4.0));
+                let mut base = Mat4::translation(at + if row == 3 { up * (tall * 0.08) } else { Vec3::ZERO });
+                if row == 3 {
+                    base = base.mul(&Mat4::rotation_x(PI * 0.5 - pitch));
+                }
+                let base = base.mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale));
+                let fig_m = base.mul(&Mat4::rotation_y(PI)).mul(&Mat4::scaling(k));
+                draw_figure(&mut r, &ch, &fig_m);
+                if row != 3 {
+                    let mut o = Batch::new();
+                    let ink = Color::rgb(70, 60, 50);
+                    for (a, b) in [(Vec3::new(0.0, 0.0, -0.5), Vec3::new(0.0, 0.0, 0.5)), (Vec3::new(-0.35, 0.0, 0.0), Vec3::new(0.35, 0.0, 0.0))] {
+                        let (a, b) = (base.transform_point(a), base.transform_point(b));
+                        let down = up * -0.006;
+                        o.add_tri_pts(a, b, b + down, ink);
+                        o.add_tri_pts(a, b + down, a + down, ink);
+                        o.add_tri_pts(a, b + down, b, ink);
+                        o.add_tri_pts(a, a + down, b + down, ink);
                     }
                     o.finish();
                     r.draw_batch(&o, Vec3::ZERO);
@@ -1430,7 +1557,9 @@ fn main() {
                 if what == "lie" || what == "lieup" || what == "crawl" || what == "flat" {
                     lying_sheet(w as u8, what);
                 } else if what == "jump" || what == "hurdle" || what == "vault" || what == "window" {
-                    vault_sheet(what);
+                    vault_sheet(w as u8, what);
+                } else if what == "run" || what == "indoor" || what == "sprint" {
+                    run_sheet(what);
                 } else {
                     sheet(w as u8, what, read_keys());
                 }

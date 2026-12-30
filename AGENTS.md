@@ -17,6 +17,8 @@ things up in its docs instead of guessing.
 - **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture. It proves the engine, the
   libraries and the games, not the check programs (`prove.sh survivalcheck` does one).
   `tools/build.sh` builds without proofs. The Vulkan backend and the Windows sound output are not proved.
+- **Never build `.rt` with `-O3` and without proofs.** The compiler then gets some narrowing to `u8` and `u16` wrong and writes outside the array, as in
+  `b[i] = i as u8` over more than 256 elements (reproduced at `3237c14`). The dev build was right, and so was the same code as `.rs`.
 - **Where it runs.** The official compiler only targets x86-64 Linux, without a C library, so it runs in WSL here. The Windows exe and
   the browser build are made by `rustc`.
 - **What it lacks.** Among others `static mut`, `union`, procedural macros, build scripts and a package manager.

@@ -167,7 +167,7 @@ fn parked(world: &World, id: u32, s: &Stand, seats: &[u16]) -> Rolling {
 fn gait(input: &Input, sneaks: bool, busy: bool) -> Gait {
     let aim = input.buttons & BUTTON_RIGHT != 0 && !busy;
     let sneaks = sneaks && !busy;
-    Gait { walk: sneaks, sprint: input.thrust() && !sneaks, sneak: sneaks, strafe_keys: false, look: true, inspect: aim, face_camera: aim, halt: false, sights: false }
+    Gait { walk: sneaks, sprint: input.thrust() && !sneaks, sneak: sneaks, strafe_keys: false, look: true, inspect: aim, face_camera: aim, halt: false, sights: false, lean: 0.0 }
 }
 
 // What the keys say at the wheel of a car or in the saddle: ahead and aside as ride.rs reads them.

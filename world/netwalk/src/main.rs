@@ -8,7 +8,7 @@
 //   netwalk back URL WORD KEPT       which this looks at
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 //   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
-//   netwalk restamp IN OUT          OUT is IN (a save of format 6, tools/fixtures/save6-vehicles.bin) with this island's stamp
+//   netwalk restamp IN OUT          OUT is IN (a save of format 6, tools/fixtures/save6-vehicles.bin) with this island's stamp and vehicles; OUT.was: what it says of them
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk loose-carry SAVE KEPT, loose URL WORD KEPT [DELAY JITTER]   fences, stuck and waiting cars (after `come` with seven), see loose.rs
@@ -1028,7 +1028,7 @@ fn main() {
         return window::save(stamp, &args[2], &args[3]);
     }
     if args[1] == "restamp" {
-        return wheels::restamp(stamp, &args[2], &args[3]);
+        return wheels::restamp(&mut world, stamp, &args[2], &args[3]);
     }
     let stamp = walker::sign(stamp, walker::rules(&world));
     // every scripted player's world has the cars and bicycles of the server's (only after the stamp and the rules)

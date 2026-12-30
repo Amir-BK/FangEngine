@@ -29,6 +29,7 @@ use crate::housechange::HouseChange;
 use crate::lying;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
+use crate::peek::Peek;
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
@@ -55,6 +56,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_peek::Leaning;
 use crate::royale::Round;
 use crate::survive_npcs::Npcs;
 use crate::survive_sights::Sights;
@@ -261,6 +263,7 @@ pub struct Player {
     pub x: f64,
     pub y: f64,
     pub z: f64, // the feet
+    pub aside: [f64; 2], // how far the head and the chest are from over them, leaning out (peek.rs)
     pub yaw: f32,
     pub moving: bool,
     pub sprinting: bool,
@@ -330,6 +333,7 @@ pub struct Gait {
     pub inspect: bool,     // the close camera
     pub face_camera: bool, // the figure faces where the camera looks
     pub halt: bool,        // it does not move
+    pub lean: f32,         // out to a side: -1 left, 1 right (peek.rs)
     pub sights: bool,      // the camera goes to the eye, down the gun's sights (survive_sights.rs)
 }
 
@@ -337,7 +341,7 @@ impl Gait {
     // The world without survival.
     pub fn plain(input: &Input) -> Gait {
         let ctrl = input.has(KEY_CTRL);
-        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false, sights: false }
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false, sights: false, lean: 0.0 }
     }
 }
 
@@ -406,6 +410,7 @@ pub struct Survival {
     pub blow: Blow,       // what the last blow to the player came from (for the screen: it says what killed one)
     pub leap: Option<Leap>,    // out of a window,
     pub leap_at: Option<Leap>, // the one E, held, would take
+    pub(crate) leaning: Leaning, // Q and E (survive_peek.rs)
     pub leap_hold: Option<f64>, // the seconds it has been held for that
     pub use_late: bool,        // E was only a tap: what else it does is done in this step
     pub drops: Drops, // supply crates
@@ -501,7 +506,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, lying: false, low: 0.0, rise: 0.0, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, aside: [0.0; 2], yaw: 0.0, moving: false, sprinting: false, sneaking: false, lying: false, low: 0.0, rise: 0.0, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -533,6 +538,7 @@ impl Survival {
             blow: Blow::Zombies,
             leap: None,
             leap_at: None,
+            leaning: Leaning::new(),
             leap_hold: None,
             use_late: false,
             drops: Drops::new(seed ^ 0xc4a7e),
@@ -625,6 +631,9 @@ impl Survival {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
         self.fight.sent.clear();
+        self.bag.round = self.mode.round;
+        self.leaning.air = ch.airborne() || ch.vaulting();
+        let input = &self.lean_keys(input, dt);
         let pressed = input.keys & !self.prev_keys;
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
@@ -653,6 +662,10 @@ impl Survival {
         self.player.z = ch.z;
         self.player.yaw = ch.yaw;
         self.player.on_foot = on_foot;
+        if !on_foot {
+            ch.peek = Peek::none();
+        }
+        self.player.aside = ch.peek.aside();
         self.player.swimming = on_foot && ch.swimming;
         let swimming = self.player.swimming;
         self.player.climbing = on_foot && ch.climbing;
@@ -1329,7 +1342,7 @@ impl Survival {
 
     pub fn gait(&self, input: &Input) -> Gait {
         if self.dead || self.hide.is_some() {
-            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true, sights: false };
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true, sights: false, lean: 0.0 };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         // down the sights one aims without a button, and walks
@@ -1339,7 +1352,7 @@ impl Survival {
         if self.player.swimming || self.player.climbing {
             // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free, sights: false };
+            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free, sights: false, lean: 0.0 };
         }
         // (arms: a step with the key held since one stood aiming does not run)
         let sprint = !up && !self.sneaking && !(self.arms && self.steady.key) && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
@@ -1347,12 +1360,13 @@ impl Survival {
         let lies = self.lying || self.lie_between;
         let sprint = sprint && !lies;
         let sneak = self.sneaking && !lies;
-        Gait { walk: self.sneaking || up || lies, sprint: sprint, sneak: sneak, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 && !self.lie_between }
+        let lean = self.lean_wanted(input, sprint);
+        Gait { walk: self.sneaking || up || lies || lean != 0.0, sprint: sprint, sneak: sneak, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || lean != 0.0 || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 && !self.lie_between, lean: lean }
     }
 
     pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let Aim { eye, look, .. } = Aim::from_eye(cam);
-        let chest = [ch.x, ch.y, ch.lowered(ch.z + CHEST - 10.0 * (ch.crouch as f64), lying::CHEST_UP)];
+        let chest = ch.aloft(ch.z + CHEST - 10.0 * (ch.crouch as f64), lying::CHEST_UP);
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
         let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];

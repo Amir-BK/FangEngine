@@ -160,7 +160,7 @@ impl Around {
             }
         }
         // (`bag_open` false: X is then the window's own, as beside a container)
-        View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, shown: shown, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
+        View { list: &bag.list, hot: bag.hot, round: false, home: home, bag_open: false, found: None, shown: shown, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
     }
 }
 
@@ -222,7 +222,7 @@ impl State {
         for o in view.shown.iter() {
             shown[o.slot as usize] = o.id;
         }
-        State { bag: Bag { list: list, hot: view.hot }, near: near, shown: shown, swims: view.shared.map_or(false, |s| s.swims) }
+        State { bag: Bag { list: list, hot: view.hot, round: false }, near: near, shown: shown, swims: view.shared.map_or(false, |s| s.swims) }
     }
 
     fn near_at(&self, id: u32) -> Option<usize> {

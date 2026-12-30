@@ -2128,7 +2128,6 @@ impl Game {
                 self.ch.vault.prompt = crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch);
             }
             let mut obstacle_vaulting = self.ch.vaulting() && !self.ch.vault.window_driven;
-            let mut jumped_now = false;
             if !obstacle_vaulting
                 && can_space
                 && !self.ch.airborne()
@@ -2147,12 +2146,28 @@ impl Game {
                         s.foes.noise(self.ch.x, self.ch.y, self.ch.z, 220.0);
                     }
                 } else {
-                    self.ch.start_jump(gait.sprint);
-                    jumped_now = true;
+                    self.ch.start_jump(gait.sprint, dir);
                     if let Some(s) = self.survival.as_mut() {
                         s.needs.spend(crate::vault::JUMP_STAMINA);
                         s.sneaking = false;
                         s.sights.up = false;
+                    }
+                }
+            } else if !obstacle_vaulting
+                && can_space
+                && self.ch.airborne()
+                && self.ch.vault.air_t < 0.38
+                && (space_pressed || self.ch.vault.jump_buf > 0.0)
+            {
+                if let Some(vt) = crate::vault::find_vault(&self.world, &self.ch, &mut self.obs_scratch) {
+                    self.ch.start_vault(vt);
+                    obstacle_vaulting = true;
+                    self.ch.vault.jump_buf = 0.0;
+                    if let Some(s) = self.survival.as_mut() {
+                        s.needs.spend(crate::vault::VAULT_STAMINA);
+                        s.sneaking = false;
+                        s.sights.up = false;
+                        s.foes.noise(self.ch.x, self.ch.y, self.ch.z, 220.0);
                     }
                 }
             }
@@ -2174,9 +2189,7 @@ impl Game {
                     }
                 }
             } else if !climbed && self.ch.airborne() && !self.ch.vaulting() {
-                if !jumped_now {
-                    self.ch.step_air(dt, dir, face);
-                }
+                self.ch.step_air(dt, dir, face);
             } else if !climbed && self.ch.prone > 0.0 {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
@@ -2189,7 +2202,18 @@ impl Game {
                 self.ch.turn_to(faced.unwrap_or(self.boom.yaw), dt);
             }
             if self.world.collide && !held && !climbed && !obstacle_vaulting {
-                self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+                let air_hit = self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+                if air_hit && self.ch.airborne() {
+                    let dx = self.ch.vault.vx * (dt as f64);
+                    let dy = self.ch.vault.vy * (dt as f64);
+                    let dist2 = dx * dx + dy * dy;
+                    if dist2 > 1.0e-9 {
+                        let prog = (((self.ch.x - ox) * dx + (self.ch.y - oy) * dy) / dist2).max(0.0).min(1.0);
+                        let damp = 0.25 + 0.75 * prog;
+                        self.ch.vault.vx *= damp;
+                        self.ch.vault.vy *= damp;
+                    }
+                }
                 self.ch.lie_clear(ox, oy, turned, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
@@ -2262,6 +2286,8 @@ impl Game {
             }
             self.prev_period = period_now;
             self.ch.limp = dead && self.ch.swimming;
+            let lean = if climbed || held || obstacle_vaulting || self.ch.airborne() || self.ch.swimming || self.ch.prone > 0.0 { 0.0 } else { gait.lean };
+            self.ch.lean_out(&self.world, lean, self.boom.yaw, dt, &mut self.obs_scratch);
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
             self.ch.float(&self.world, self.seconds, dt);
