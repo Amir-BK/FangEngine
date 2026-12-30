@@ -244,9 +244,11 @@ impl Game {
 
     // The places for a run: colonies, their pads and docks, and the towns.
     fn airlift_places(&mut self, dice: &mut Rng) -> Option<Airlift> {
+        // (a run may begin before the first chunk is asked for, and it is the island's roads that say where everything is)
+        let seed = self.world.seed;
+        self.world.cache.ready_isle(&seed);
         let start = self.start_place();
         let home = self.world.airfield_near(start.0, start.1)?;
-        let seed = self.world.seed;
         let island = seed.island as f64 / GU;
         let metres = |x: f64, y: f64| [x / GU, y / GU];
         let mut towns: Vec<(String, [f64; 2], f64, i32, (i32, i32))> = Vec::new();

@@ -120,7 +120,7 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (24.0 * u) as i32;
         let foot = (h - 46.0 * u) as i32;
-        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
+        let dashed = (game.airlift.is_some() && self.map.open) || self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();

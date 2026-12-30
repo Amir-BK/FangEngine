@@ -1067,10 +1067,10 @@ impl Flight {
             self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + side * 2.8;
         }
         self.tgt = tgt;
-        // (with the line out: from higher up, and down on its end)
+        // (with the line out: from higher up, and down on its end; on the way with a crate one looks ahead again)
         self.over += ((if self.hangs { 1.0 } else { 0.0 }) - self.over) * (2.0 * input.dt).min(1.0);
         if self.rotor && self.cam_kind == CameraKind::Chase && self.over > 0.001 {
-            let slow = clamp(1.6 - self.plane.vel.length() / 20.0, 0.25, 1.0);
+            let slow = clamp(1.6 - (self.plane.vel.x * self.plane.vel.x + self.plane.vel.z * self.plane.vel.z).sqrt() / 9.0, 0.0, 1.0);
             self.eye = self.eye + Vec3::new(0.0, 9.0 * self.over * slow, 0.0);
             self.tgt = self.tgt.lerp(self.plane.drawn_pos() - Vec3::new(0.0, 14.0, 0.0), self.over * slow);
         }

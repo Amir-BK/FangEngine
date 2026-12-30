@@ -237,6 +237,9 @@ pub fn draw(gpu: &mut Gpu, game: &Game, a: &Airlift, map: bool) {
         y += step;
     }
     let left = |n: u32, one: &str, more: &str| format!("{} {}", n, if n == 1 { one } else { more });
+    if map { // (it shows the colonies itself, and takes most of the triangles there are)
+        return;
+    }
     gpu.hud_words(edge, y, text, SOFT, 1.0, &left(a.done, "job done", "jobs done"));
     gpu.hud_words(edge, y + step, text, SOFT, 1.0, &left(a.sirens, "siren", "sirens"));
     gpu.hud_words(edge, y + 2 * step, text, if a.spares == 0 { RED } else { SOFT }, 1.0, &left(a.spares, "spare helicopter", "spare helicopters"));
@@ -255,9 +258,6 @@ pub fn draw(gpu: &mut Gpu, game: &Game, a: &Airlift, map: bool) {
         let words = if c.lost { format!("{}, lost", c.name) } else if c.siege { format!("{}, walls", c.name) } else { c.name.clone() };
         ends(gpu, right - short - 5 * text, y, text, col, &words);
         y += step;
-    }
-    if map {
-        return;
     }
     if a.said_for > 0.0 {
         banner(gpu, 0.24 * h as f32, 17.0 * u, if a.bad { RED } else { WHITE }, &a.said);
