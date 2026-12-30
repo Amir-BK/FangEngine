@@ -128,6 +128,11 @@ through D3D12; experimental) instead of the default llvmpipe. A window opened fr
   than the width allows at 640 a unit: 2 at 1280x720, 6 at 3828x2055), so text keeps about the same physical size. `FANG_VK_SIZE=WxH`
   is an explicit override: the frame stays that size, the window opens at it, and the picture is scaled to the window by the blit.
   Offscreen (bridge) mode is unchanged.
+- **Render scale.** `FANG_VK_SCALE=75` (50 to 100; `Gpu::set_render_scale`, the row "Render scale" of the graphics settings, at once in a running game) draws the
+  scene at so many hundredths of the frame's width and height and brings the finished picture up to the frame's size, along its edges, with AMD's FSR 1
+  (`post_easu.frag`, `post_rcas.frag`, `gpu/post.rs`). The text and everything else laid over the picture stays as fine as the frame. The frame's cost goes by its
+  pixels, not its triangles, so this is what makes a 4K frame cheaper. At 100, the default, neither pass runs. It needs the richer look; without it the scene is
+  always drawn whole. No frame before is looked at: what is thinner than a pixel of the smaller picture is lost, and the finest grain of a road with it.
 - **How a frame goes.** The scene is drawn at the frame's size (4x MSAA, then resolved) as in the offscreen mode; the HUD is drawn over
   it by the GPU (the 5x7 font as rectangles, horizontal runs of lit pixels merged); then one command buffer blits the picture
   to the acquired swapchain image (1:1, or with a fixed size scaled to fit, aspect kept, black bars) and one submit and one present follow. The previous

@@ -17,7 +17,7 @@ Keys, switches, and how each part works. The [main README](../README.md) has the
 
 | | |
 |---|---|
-| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, volume, sensitivity, graphics |
+| `tools\play.cmd`, on Linux `bash tools/play.sh` | the launcher and settings: mode, resolution, full screen, VSync, render scale (less is faster on a large screen), volume, sensitivity, graphics |
 | `tools\survive.cmd` | straight into survival |
 | `tools\royale.cmd`, `tools\zombie-royale.cmd` | the battle royales |
 | `tools\fly.cmd`, `tools\airlift.cmd` | beside the aeroplane; beside a helicopter, in survival |
@@ -495,7 +495,8 @@ prisons, laboratories, fire lookouts, water towers, a rare nuclear station and o
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS` (with the mountains; `FANG_RIVERS=0` takes it back)
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](../docs/design/rolling-land.md)); `FANG_FLOW` lets them run, with rapids and small waterfalls ([docs/design/flow.md](../docs/design/flow.md)). `FANG_ROADS`
-(`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](../docs/design/roads.md)). `FANG_SEA`
+(`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](../docs/design/roads.md)). `FANG_LARGE_TOWNS`
+(`FANG_LARGE_TOWNS=0` takes it back) makes one or two of the towns large, with a centre of blocks of flats and towers ([docs/design/cities.md](../docs/design/cities.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](../docs/design/water.md)). An island's summits
 are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](../docs/design/mountains.md)), and somewhere a bunker under a hut ([docs/design/bunker.md](../docs/design/bunker.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
 memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](../docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](../docs/design/survival.md).

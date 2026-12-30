@@ -40,6 +40,7 @@ enum RowId {
     Fullscreen,
     VSync,
     Msaa,
+    Scale,
     Sound,
     Volume,
     Sensitivity,
@@ -116,11 +117,12 @@ const WAYS: [GameMode; 10] = [
 const PAGES: [&str; 4] = ["Graphics", "Sound and screen", "Game", "Keys"];
 const KEYS_PAGE: usize = 3;
 
-const GRAPHICS: [RowId; 11] = [
+const GRAPHICS: [RowId; 12] = [
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::VSync,
     RowId::Msaa,
+    RowId::Scale,
     RowId::ViewDistance,
     RowId::Clouds,
     RowId::Ao,
@@ -655,6 +657,7 @@ impl Menu {
             RowId::Fullscreen => "Display mode",
             RowId::VSync => "Vertical sync",
             RowId::Msaa => "Smooth edges",
+            RowId::Scale => "Render scale",
             RowId::Sound => "Sound",
             RowId::Volume => "Volume",
             RowId::Sensitivity => "Mouse speed",
@@ -704,6 +707,7 @@ impl Menu {
             RowId::Fullscreen => if s.fullscreen { "Fullscreen".to_string() } else { "Windowed".to_string() },
             RowId::VSync => on_off(s.vsync),
             RowId::Msaa => format!("{} x", s.msaa),
+            RowId::Scale => format!("{}%", s.scale),
             RowId::Sound => on_off(s.sound),
             RowId::Volume => format!("{}%", s.volume),
             RowId::Sensitivity => format!("{}%", s.sensitivity),
@@ -824,6 +828,7 @@ impl Menu {
                     self.set_status("Smooth edges change with the next game: save the settings", true);
                 }
             }
+            RowId::Scale => s.step_scale(dir),
             RowId::Sound => s.sound = !s.sound,
             RowId::Volume => s.volume = (s.volume + dir * 5).max(0).min(100),
             RowId::Sensitivity => s.sensitivity = (s.sensitivity + dir * 5).max(25).min(250),
@@ -1341,6 +1346,7 @@ impl Menu {
     fn help(&self, id: RowId) -> &'static str {
         match id {
             RowId::Msaa => "More is smoother, and slower",
+            RowId::Scale => "Less is faster, and a little softer",
             RowId::ViewDistance => "How far you see in full",
             RowId::Ao => "Shade in corners and under things",
             RowId::Bloom => "Light spills over bright edges",
