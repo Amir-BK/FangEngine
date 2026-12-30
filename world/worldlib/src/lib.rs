@@ -207,6 +207,8 @@ pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;
 pub mod wildlife;
+pub mod fauna_sim;
+pub mod flock;
 mod animal;
 mod beast;
 mod boar;

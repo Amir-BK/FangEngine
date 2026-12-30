@@ -32,6 +32,7 @@ export function pick(id, to = [255, 0, 0], turned = 0) {
   return b;
 }
 export function open(id) { const b = Buffer.alloc(5); b[0] = 12; b.writeUInt32LE(id, 1); return b; }
+export function dress(id) { const b = Buffer.alloc(5); b[0] = 15; b.writeUInt32LE(id, 1); return b; }
 
 export function read(b) {
   let i = 1;
@@ -57,6 +58,10 @@ export function read(b) {
     m = { is: 'herd', step: u32(), area: [u16(), u16()], list: [] };
     for (let n = u16(); n > 0; n--) m.list.push({ id: u32(), x: u16(), y: u16(), z: u16(), turn: u8(), kind: u8(), state: u8() });
   } else if (b[0] === 16) m = { is: 'moved', why: u8() };
+  else if (b[0] === 23) {
+    m = { is: 'fauna', step: u32(), area: [u16(), u16()], list: [] };
+    for (let n = u16(); n > 0; n--) m.list.push({ id: u32(), x: u16(), y: u16(), z: u16(), turn: u8(), kind: u8(), state: u8(), flags: u8() });
+  }
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;

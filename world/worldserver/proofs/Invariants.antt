@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.areas.specs use all_of, folk_short, holder_short, house_short, placed_short
 from Rattle.worldserver.crate.given use
-    horde-impl-Horde-told-given, island-impl-Island-remember-given, island-impl-Island-rolling-given, island-kept_list-given, island-kept_owed-given, island-pieces_of-given, others-given, rides-impl-Rides-rolling-given
+    fauna-impl-Fauna-told-given, horde-impl-Horde-told-given, island-impl-Island-remember-given, island-impl-Island-rolling-given, island-kept_list-given, island-kept_owed-given, island-pieces_of-given, others-given, rides-impl-Rides-rolling-given
 
 abbrev pub others {𝓁} : others-given {𝓁, _}
 others = record {
@@ -24,6 +24,11 @@ island-impl-Island-remember = record {
   doors = λ now. length now.doors ≤ 65535;
   things = λ now. (length now.things ≤ 65535) × all_of placed_short now.things;
   dead = λ now. length now.dead ≤ 65535;
+}
+
+abbrev pub fauna-impl-Fauna-told {𝓁} : fauna-impl-Fauna-told-given {𝓁, _}
+fauna-impl-Fauna-told = record {
+  each = λ now. length now.list ≤ 256;
 }
 
 abbrev pub horde-impl-Horde-told {𝓁} : horde-impl-Horde-told-given {𝓁, _}

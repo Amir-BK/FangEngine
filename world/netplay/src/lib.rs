@@ -16,12 +16,13 @@ use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::felled::Thing;
 use worldlib::fleet;
+use worldlib::flock::{Flock, ToldBeast};
 use worldlib::led::{Led, Wish};
 use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 16;
+pub const PROTOCOL: u16 = 17;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -64,6 +65,7 @@ pub struct Session {
     pub who: u16,
     pub company: Company,
     pub throng: Throng, // the zombies
+    pub flock: Flock,   // the animals
     pub notices: Vec<String>, // what the server's keeper said, or what has become of the player, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
@@ -100,7 +102,7 @@ pub fn moved(why: u8) -> &'static str {
 impl Session {
     // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, heard: Vec::new(), stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), flock: Flock::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, heard: Vec::new(), stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -131,6 +133,7 @@ impl Session {
         self.stage = Stage::Away;
         self.company = Company::new();
         self.throng = Throng::new();
+        self.flock = Flock::new();
         self.out.clear();
         led.restart();
     }
@@ -151,6 +154,7 @@ impl Session {
                 }
                 self.company = Company::new();
                 self.throng = Throng::new();
+                self.flock = Flock::new();
                 world.reset_doors(); // (the server says which are not as they were made)
                 // (and it has cars and bicycles that are solid, and says which of them somebody has touched. Only after the stamp)
                 world.reset_fleet();
@@ -183,6 +187,10 @@ impl Session {
             Tell::Herd { step, area_x, area_y, list } => {
                 let them: Vec<Told> = list.iter().map(|z| Told { id: z.id, at: [near::whole(z.x, area_x), near::whole(z.y, area_y), near::whole_up(z.z)], turn: z.turn, kind: z.kind, state: z.state }).collect();
                 self.throng.told(step, &them);
+            }
+            Tell::Fauna { step, area_x, area_y, list } => {
+                let them: Vec<ToldBeast> = list.iter().map(|b| ToldBeast { id: b.id, at: [near::whole(b.x, area_x), near::whole(b.y, area_y), near::whole_up(b.z)], turn: b.turn, kind: b.kind, state: b.state, flags: b.flags }).collect();
+                self.flock.told(step, &them);
             }
             Tell::Moved { why } => {
                 // (it stands still until the next report, which has it in another place)
@@ -246,6 +254,7 @@ impl Session {
         self.company.advance(dt);
         if let Some(at) = self.company.now() {
             self.throng.advance(at);
+            self.flock.advance(at, dt);
         }
         led.convoy.advance(self.company.now());
         led.server_time = self.company.now().map(|step| step * worldlib::walker::STEP as f64);
@@ -268,6 +277,7 @@ impl Session {
                 Wish::Open { id } => Ask::Open { id: id },
                 Wish::Board { id, home, place } => Ask::Board { kind: home.kind, area_x: (home.cx + 32768) as u16, area_y: (home.cy + 32768) as u16, n: home.n, id: id, place: place },
                 Wish::Leave => Ask::Leave,
+                Wish::Dress { id } => Ask::Dress { id: id },
             }));
         }
         for (lot_x, lot_y) in led.shelves.ask.drain(..) {
