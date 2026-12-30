@@ -82,11 +82,12 @@ bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; buildin
 
   Its clock begins 75 s after the last can have jumped, about 2 min into the round, so a round is over after 12 minutes at the latest. The seed of the circles is drawn again until each lies mostly on land and the last on a dry place. Bots know the next circle, as the
   player does from the map, and set out in time. In six rounds of bots alone all had come down and most had a gun after 90 s, half were gone after 2 to 5 min, and one was left after 8 to 10 min 30; the circle took none or one.
+- **The hands** (the owner, 30 December 2026). Q and E lean out (`Mode::leans`; [aiming.md](aiming.md), "Leaning"); one backpack at a time, and weapons and what heals take free keys of the hotbar by themselves (`Bag::round`; [inventory.md](inventory.md), "In a round").
 - **The end.** A death gives the place (bots left, and one) and who did it: a bot's name, level and weapon, or the circle. The last one alive is told that he won. Should the last bots and the player fall in the same step, the player has won.
   Enter begins the next round, on another island with other loot.
 - **On the screen:** no food and water; how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at the nearest view that shows it) this circle in white, the next in orange and, while one is aboard, the aeroplane's line; in the world a see-through wall 18 m high (`royaledraw.rs`).
 - **Seeds.** `FANG_ROYALE_SEED=N` names the first round's; without it a window takes the clock's and a picture or check 1. A tape has it.
-- **Checked** by `survivalcheck`'s parts `royale`, `royaleidle`, `royaleloot` and `royalefar`.
+- **Checked** by `survivalcheck`'s parts `royale`, `royaleidle`, `royaleloot`, `royalefar` and `peek` (the hands).
 - **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the island and the drop: the line and the bots' falls are functions of the seed and the time, but the whole island has to be loaded, and so it needs a host of its own;
   the HUD, map rings and wall (R3) as they are. Not from here: everything about other players (R1, R4, R5).
 

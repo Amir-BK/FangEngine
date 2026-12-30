@@ -83,6 +83,18 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
   (With `FANG_ARMS` it is Page Up and Page Down that set it, and a gun wanders whether there is ballistics or not, over the shoulder too: [arms.md](arms.md).)
 - The muzzle climbs with a shot: the camera goes up and a little aside, and two thirds of it come back.
 
+## Leaning
+
+In Battle Royale and Zombie Royale (`Mode::leans`; not in survival, Onslaught, Airlift or online) Q and E held lean out to the left and the right. `peek.rs` is the lean, `survive_peek.rs` the keys. The owner asked for it on 30 December 2026.
+
+- **How far.** The feet stay; the eye, the camera's pivot, the chest that shots start from and the place that others see and shoot at all go 16 units (48 cm) aside, crouched too. They go equally far, so whoever can shoot from there can be shot there. A wall lets
+  one lean only as far as there is room (9 units are kept free). The camera goes to the shoulder of that side while it lasts. The view does not roll.
+- **The keys do other things too.** Aiming, over the shoulder or down the sights, both only lean, and the screen offers nothing for E. Not aiming, E does what the screen offers and leans where it offers nothing; Q leans at once while it is held, and let go within 0.2 s it was the torch.
+- **Who leans walks.** Running, lying, swimming, climbing, building or with the bag open one does not.
+- **Gamepad.** LB and RB lean while one aims, and A rests; through a scope they still magnify.
+- **Upright nothing changes**, to the bit. `survivalcheck peek` looks for corners in the world: the wall stops the shot of one who stands upright, leaning it goes past, on both sides, in the sights and over the shoulder. A picture: `tools/pose-sheet.sh ak lean`.
+- **Bots do not lean.**
+
 ## As built
 
 The view (ballistics and the join are not part of this). Where it differs from the plan above:

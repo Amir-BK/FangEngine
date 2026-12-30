@@ -370,7 +370,7 @@ impl Survival {
         if m.what == PERSON {
             if m.id == PLAYER {
                 let stature = npc::stature(if self.player.sneaking { 1.0 } else { 0.0 }, self.player.low);
-                return [self.player.x, self.player.y, self.player.z + CHEST * stature];
+                return [self.player.x + self.player.aside[0], self.player.y + self.player.aside[1], self.player.z + CHEST * stature];
             }
             if let Some(i) = self.npcs.at(m.id) {
                 return self.npcs.list[i].chest();
@@ -409,7 +409,7 @@ impl Survival {
         if by != PLAYER && !self.dead && !self.unseen() {
             let p = self.player;
             let stature = npc::stature(if p.sneaking { 1.0 } else { 0.0 }, p.low);
-            targets.push(weapon::Target { x: p.x, y: p.y, z: p.z, radius: npc::GIRTH, scale: stature });
+            targets.push(weapon::Target { x: p.x + p.aside[0], y: p.y + p.aside[1], z: p.z, radius: npc::GIRTH, scale: stature });
             who.push(PLAYER);
         }
         for n in self.npcs.list.iter() {

@@ -2,7 +2,8 @@
 //   posecheck [WEAPON]              checks every weapon, way of looking, gait and moment of a blow against the limits below
 //   posecheck sheet WEAPON [WHAT]   a picture (FANG v2 frames, bridge/snapshot.mjs): the figure from behind, a front quarter, its right and
 //                                   above. WEAPON: a name of NAMES below. WHAT: blow (default), blow2 (the second
-//                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak)
+//                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak),
+//                                   lean (out to the left, aimed so, half, half to the right, all the way, crouched left and right, not aimed)
 //                                   lie, lieup, crawl, flat: lying down (see lying_sheet)
 //   posecheck sheet looks           the states of dress, rich figure and clay: columns a T-shirt; no top and no trousers; a vest over
 //                                   nothing, a T-shirt, a hoodie, a jacket, a jacket with a hiking pack; a vest over a jacket, running.
@@ -855,6 +856,11 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
             }
             if what == "load" {
                 d.reload = (c as f32) / 7.0;
+            }
+            if what == "lean" {
+                d.raised = c != 0 && c != 7;
+                d.sneak = c == 5 || c == 6;
+                f.ch.peek.out = [-1.0, -1.0, -0.5, 0.5, 1.0, -1.0, 1.0, 1.0][c];
             }
             let settle = 70 + if what == "hold" { (c as i32 % 2) * 17 } else { 0 };
             for _i in 0..settle {

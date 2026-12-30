@@ -310,7 +310,7 @@ impl SurvHud {
         } else if let Some(done) = s.bar_progress() {
             strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
             word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
-        } else if let Some(p) = s.use_prompt().filter(|_p| !s.building.on) {
+        } else if let Some(p) = s.use_prompt().filter(|_p| !s.building.on && !s.leans_by_e()) {
             let front = s.door.map(|u| u.front).unwrap_or(false);
             let (side, ahead) = door_side(game, s);
             if s.door.is_some() && s.loot.container.is_none() {
@@ -434,6 +434,9 @@ impl SurvHud {
                 told.push(key);
                 told.push(what);
             };
+            if s.mode.leans {
+                tell("Q E", "lean");
+            }
             if !s.sights.up {
                 tell("Tap Right", "look down the sights");
                 if s.arms {
@@ -458,6 +461,9 @@ impl SurvHud {
                 let mut told = vec!["WASD", "move", "Shift", "sprint", "Left click", "attack", "Right click", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"];
                 if s.arms {
                     told.splice(12..12, ["Z", "lie down"]);
+                }
+                if s.mode.leans {
+                    told.extend(["Q E", "lean"]);
                 }
                 keys(gpu, l.u, alpha, &told);
             } else {

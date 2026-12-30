@@ -189,7 +189,7 @@ impl Fight {
 }
 
 // Where a shot starts and goes: the cross-hair's ray from abreast of the figure, else from the eye towards what it meets.
-// `eye`: the height the eye is at.
+// (x, y) and `eye`, a height: where the eye is; z: the feet.
 fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, eye: f64, scratch: &mut Vec<crate::obstacle::Obstacle>) -> ([f64; 3], [f64; 3]) {
     let c = aim.chest;
     let along = ((c[0] - aim.eye[0]) * aim.look[0] + (c[1] - aim.eye[1]) * aim.look[1] + (c[2] - aim.eye[2]) * aim.look[2]).max(0.0);
@@ -521,7 +521,8 @@ impl Survival {
     // The arms for what the figure is doing, and the weapon where the posed hand then is.
     fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
         let def = weapon::def(w);
-        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
+        let eye = ch.aloft(weapon::EYE_HEIGHT, lying::EYE_UP);
+        let (origin, dir) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
         // the arms point from about the shoulder at what the cross-hair is on (far enough for a wall at arm's length)
         let tx = s.aim.target[0] - origin[0];
         let ty = s.aim.target[1] - origin[1];
@@ -531,7 +532,7 @@ impl Survival {
         if ch.prone > 0.0 {
             over = origin[2] + dir[2] * far - ch.lowered(ch.z + 48.0, lying::CHEST_UP);
         }
-        let at = Vec3::new((origin[0] + dir[0] * far - ch.x) as f32, over as f32, (origin[1] + dir[1] * far - ch.y) as f32);
+        let at = Vec3::new((origin[0] + dir[0] * far - eye[0]) as f32, over as f32, (origin[1] + dir[1] * far - eye[1]) as f32);
         let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ch.yaw + PI);
         let local = turned.conjugate().rotate(at.normalized());
         let swung_at = turned.conjugate().rotate(Vec3::new(-sin(boom.yaw), 0.0, -cos(boom.yaw)));
@@ -604,7 +605,8 @@ impl Survival {
         let def = weapon::def(w);
         let (px, py) = (self.player.x, self.player.y);
         self.loud_shot(NOISE_SHOT * self.tuned(w).noise);
-        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
+        let eye = ch.aloft(weapon::EYE_HEIGHT, lying::EYE_UP);
+        let (origin, dir) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
             None => {

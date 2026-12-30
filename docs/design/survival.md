@@ -40,11 +40,11 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | held: aim; tapped: down the sights ([aiming.md](aiming.md)) |
 | C | sneak on / off | R | reload |
-| E | use: pick up, open, search a body, door; held at a window: out of it | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door; held at a window: out of it; in a round also leans right ([aiming.md](aiming.md), "Leaning") | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
-| Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
+| Q | torch on / off (in a round tapped; held it leans left); in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe | G | throw a fire bottle |
 | Z | lie down, get up ([arms.md](arms.md); C then gets up to a crouch, Space stands) | pad: B held | lie down |
 | Page Up, Page Down | the sights to the next farther, nearer distance ([arms.md](arms.md); with advanced ballistics) | Shift, aiming and still | hold the breath |

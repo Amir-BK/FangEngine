@@ -525,7 +525,7 @@ impl Survival {
                 who: PLAYER,
                 band: 0,
                 nature: Nature::Wary,
-                at: [p.x, p.y, p.z],
+                at: [p.x + p.aside[0], p.y + p.aside[1], p.z],
                 v: if fast { [0.0, 0.0] } else { v },
                 look: if p.aiming { self.gaze } else { p.yaw },
                 pitch: 0.0,
