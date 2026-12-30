@@ -1,5 +1,5 @@
-// worldgen::roads - town-roads.js: the 960-unit street lattice. Towns (townAt), their streets (buildTown, CDDA
-// build_city_street), country connectors between town hubs, and building lots beside roads (buildingLots).
+// worldgen::roads - town-roads.js: the 960-unit street lattice. Towns (townAt), their streets (a layout of
+// our own, not the original's), country connectors between town hubs, and building lots beside roads (buildingLots).
 // Not ported: civic plans (town hall, playgrounds), organic WFC towns, highways, the island seed.
 
 use crate::biome::{biome_at, biome_weights, DESERT, SWAMP};
@@ -301,7 +301,7 @@ fn circle(class: i32, size: i32, grown: bool) -> f64 {
 }
 const GROWN_EXTRA: f64 = 0.5;
 
-// ---------------------------------------------------------------- streets of one town (buildTown)
+// ---------------------------------------------------------------- streets of one town
 
 #[derive(Clone, Copy)]
 pub struct TownGrid {
@@ -339,115 +339,119 @@ impl TownGrid {
     }
 }
 
-struct Builder {
+// The plan of a town: streets that run north and streets that run east, three or four cells apart, so that every block has a row of lots on
+// each side, and which pieces of them there are. Two main streets cross in the middle, where the country roads arrive. From there the
+// streets spread from crossing to crossing in a drawn order until every crossing is reached, so a town is always in one piece; some of the
+// blocks left open are closed, and some streets run on past the last crossing.
+// Nobody walks these streets on the game's island, but its lakes and rivers keep clear of them: with another number water lies elsewhere. This one was chosen
+// of ten because on the first seed's island there is a gentle way out of the pool below every waterfall (survivalcheck swim, flow).
+const DRAW: i64 = 6;
+const LINES: usize = 7; // streets of one direction at most: the main one and three on each side
+const WIDE_BLOCK: f64 = 0.2; // of the blocks: four cells and not three
+const FILLED: f64 = 0.8; // of the pieces that are not needed to reach a crossing: built all the same
+const RUNS_ON: f64 = 0.8; // of the streets: past their last crossing, towards the edge of the town
+
+struct Plan {
     g: TownGrid,
     r: MixRng,
+    across: [i32; LINES], // from the middle, the lowest first: where the streets that run north are ...
+    along: [i32; LINES],  // ... and those that run east
+    na: usize,
+    nl: usize,
+    reached: [[bool; LINES]; LINES], // the crossing of along[j] and across[i]: reached[j][i]
 }
 
-impl Builder {
-    fn rng(&mut self, a: i32, b: i32) -> i32 {
-        a + (self.r.next() * ((b - a + 1) as f64)).floor() as i32
-    }
-    fn valid(&self, x: i32, y: i32, d: i32) -> bool {
-        let gx = x - self.g.lo_x();
-        let gy = y - self.g.lo_y();
-        if gx < 0 || gy < 0 || gx >= GW || gy >= GW {
-            return false;
+// Where the streets of one direction lie: the main one at 0, the others on both sides of it as far as the town goes.
+fn lines(r: &mut MixRng, size: i32, out: &mut [i32; LINES]) -> usize {
+    let mut n = 0usize;
+    let mut west = [0i32; LINES];
+    let mut at = 0;
+    loop {
+        at -= if r.next() < WIDE_BLOCK { 4 } else { 3 };
+        if at < -size || n == LINES / 2 {
+            break;
         }
-        let mut n = 0;
-        for dy in -1..2 {
-            for dx in -1..2 {
-                if dx == 0 && dy == 0 {
+        west[n] = at;
+        n += 1;
+    }
+    for i in 0..n {
+        out[i] = west[n - 1 - i];
+    }
+    out[n] = 0;
+    n += 1;
+    let mut east = 0usize;
+    at = 0;
+    loop {
+        at += if r.next() < WIDE_BLOCK { 4 } else { 3 };
+        if at > size || east == LINES / 2 {
+            break;
+        }
+        out[n] = at;
+        n += 1;
+        east += 1;
+    }
+    n
+}
+
+// How far a street `off` cells from the middle runs to each side in a round town of this size.
+fn half_length(size: i32, off: i32) -> i32 {
+    let s = (size as f64) + 0.5;
+    let q = s * s - (off * off) as f64;
+    if q <= 0.0 {
+        return 0;
+    }
+    q.sqrt().floor() as i32
+}
+
+impl Plan {
+    // Is there a crossing of along[j] and across[i] in the town?
+    fn inside(&self, size: i32, i: usize, j: usize) -> bool {
+        iabs(self.across[i]) <= half_length(size, self.along[j])
+    }
+    // The street between two places of the plan on one line, both ends with it.
+    fn pave(&mut self, t: &Town, x0: i32, y0: i32, x1: i32, y1: i32) {
+        for y in y0.min(y1)..(y0.max(y1) + 1) {
+            for x in x0.min(x1)..(x0.max(x1) + 1) {
+                self.g.add(t.cx + x, t.cy + y);
+            }
+        }
+    }
+    // The pieces between two neighbouring crossings, all of them or those from a crossing that is reached to one that is not: [i, j, 1 if it runs east, else 0].
+    fn pieces(&self, size: i32, frontier: bool, out: &mut [[usize; 3]; 84]) -> usize {
+        let mut n = 0usize;
+        for j in 0..self.nl {
+            for i in 0..self.na {
+                if !self.inside(size, i, j) {
                     continue;
                 }
-                if (dx == dir_x(d) && dy == dir_y(d)) || (dx == -dir_x(d) && dy == -dir_y(d)) {
-                    continue;
-                }
-                if self.g.has(x + dx, y + dy) {
-                    n += 1;
-                    if n > 2 {
-                        return false;
+                for e in 0..2 {
+                    let (k, l) = if e == 1 { (i + 1, j) } else { (i, j + 1) };
+                    if k >= self.na || l >= self.nl || !self.inside(size, k, l) {
+                        continue;
+                    }
+                    if !frontier || self.reached[j][i] != self.reached[l][k] {
+                        out[n] = [i, j, e];
+                        n += 1;
                     }
                 }
             }
         }
-        true
-    }
-    // The cells a street of length `len0` lays from (x, y) going d; returns how many (path holds them).
-    fn lay_out(&self, x: i32, y: i32, d: i32, len0: i32, path: &mut [[i32; 2]; 16]) -> usize {
-        let mut len = len0;
-        if self.g.has(x + dir_x(d) * (len + 1), y + dir_y(d) * (len + 1)) {
-            len += 1;
-        }
-        let mut n = 0usize;
-        let mut i = 0;
-        while i < len {
-            let px = x + dir_x(d) * i;
-            let py = y + dir_y(d) * i;
-            if !self.valid(px, py, d) {
-                break;
-            }
-            if n < 16 {
-                path[n][0] = px;
-                path[n][1] = py;
-                n += 1;
-            }
-            if i > 1 && self.g.has(px, py) {
-                break;
-            }
-            i += 1;
-        }
         n
     }
-}
-
-fn street(b: &mut Builder, x: i32, y: i32, cs0: i32, d: i32, block: i32) {
-    let mut cs = cs0;
-    let mut c = cs;
-    let mut croad = cs;
-    let mut path = [[0i32; 2]; 16];
-    let n = b.lay_out(x, y, d, cs + 1, &mut path);
-    if n <= 1 {
-        return;
-    }
-    for i in 0..n {
-        b.g.add(path[i][0], path[i][1]);
-    }
-    let width = if block == 2 { b.rng(3, 5) } else { 2 };
-    for i in 1..n {
-        let px = path[i][0];
-        let py = path[i][1];
-        c -= 1;
-        if c >= 2 && c < croad - block {
-            croad = c;
-            let mut l = cs - b.rng(1, 3);
-            let mut rr = cs - b.rng(1, 3);
-            if l == 1 {
-                l += 1;
-            }
-            if rr == 1 {
-                rr += 1;
-            }
-            street(b, px, py, l, left(d), width);
-            street(b, px, py, rr, right(d), width);
-        }
-    }
-    cs -= b.rng(1, 3);
-    if cs >= 2 && c == 0 {
-        let ex = path[n - 1][0];
-        let ey = path[n - 1][1];
-        let nd = if b.r.next() < 0.5 { left(d) } else { right(d) };
-        street(b, ex, ey, cs, nd, 2);
-        if b.r.next() < 0.2 {
-            street(b, ex, ey, cs, (nd + 2) % 4, width);
-        }
+    fn lay(&mut self, t: &Town, p: [usize; 3]) {
+        let (i, j) = (p[0], p[1]);
+        let (k, l) = if p[2] == 1 { (i + 1, j) } else { (i, j + 1) };
+        self.pave(t, self.across[i], self.along[j], self.across[k], self.along[l]);
+        self.reached[j][i] = true;
+        self.reached[l][k] = true;
     }
 }
 
-// buildTown(seed, town): the street cells of the town's region.
+// The street cells of the town's region.
 pub fn build_town(seed: &Seed, t: &Town) -> TownGrid {
     let mut k = seed.key();
     k.word("streets");
+    k.int(DRAW);
     k.int(t.tx as i64);
     k.int(t.ty as i64);
     let mut g = TownGrid::empty();
@@ -455,13 +459,63 @@ pub fn build_town(seed: &Seed, t: &Town) -> TownGrid {
     g.ty = t.ty;
     g.sh = seed.sh;
     g.live = true;
-    let mut b = Builder { g: g, r: MixRng::from_key(&k) };
-    b.g.add(t.cx, t.cy);
-    let start = b.rng(0, 3);
-    for i in 0..4 {
-        street(&mut b, t.cx, t.cy, t.size, (start + i) % 4, 2);
+    let mut p = Plan { g: g, r: MixRng::from_key(&k), across: [0; LINES], along: [0; LINES], na: 0, nl: 0, reached: [[false; LINES]; LINES] };
+    p.na = lines(&mut p.r, t.size, &mut p.across);
+    p.nl = lines(&mut p.r, t.size, &mut p.along);
+    // the main streets, from edge to edge
+    p.pave(t, -t.size, 0, t.size, 0);
+    p.pave(t, 0, -t.size, 0, t.size);
+    for j in 0..p.nl {
+        for i in 0..p.na {
+            p.reached[j][i] = p.across[i] == 0 || p.along[j] == 0;
+        }
     }
-    b.g
+    // out to every crossing
+    let mut some = [[0usize; 3]; 84];
+    loop {
+        let n = p.pieces(t.size, true, &mut some);
+        if n == 0 {
+            break;
+        }
+        let q = (p.r.next() * (n as f64)).floor() as usize;
+        p.lay(t, some[q]);
+    }
+    // some of what is left (drawn for every piece: one that is there already stays as it is)
+    let n = p.pieces(t.size, false, &mut some);
+    for q in 0..n {
+        if p.r.next() < FILLED {
+            p.lay(t, some[q]);
+        }
+    }
+    // past the last crossings
+    for way in 0..2 {
+        let m = if way == 0 { p.nl } else { p.na };
+        for a in 0..m {
+            let off = if way == 0 { p.along[a] } else { p.across[a] };
+            let far = half_length(t.size, off);
+            for side in 0..2 {
+                let s = if side == 0 { -1 } else { 1 };
+                // the last crossing on that side
+                let mut last = 0;
+                let nb = if way == 0 { p.na } else { p.nl };
+                for b in 0..nb {
+                    let c = if way == 0 { p.across[b] } else { p.along[b] };
+                    if iabs(c) <= far && c * s > last * s {
+                        last = c;
+                    }
+                }
+                if p.r.next() >= RUNS_ON || off == 0 {
+                    continue;
+                }
+                if way == 0 {
+                    p.pave(t, last, off, s * far, off);
+                } else {
+                    p.pave(t, off, last, off, s * far);
+                }
+            }
+        }
+    }
+    p.g
 }
 
 // What the roads of one town region come from: its town, and the connectors from its hub to the next hubs east and south, before the

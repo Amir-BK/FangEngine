@@ -1,0 +1,13 @@
+{
+  "name": "fangsynth",
+  "version": "0.1.0",
+  "description": "A synthesiser for game sounds written as text: engines, bells, wind and shots from oscillators, noise, filters and pipes, driven by the game while they sound, and mixed in stereo by place. No recordings and no sound device. Proved memory-safe.",
+  "license": "MIT",
+  "repository": "https://github.com/Amir-BK/FangEngine",
+  "keywords": ["audio", "synthesizer", "sound", "game", "procedural", "wav"],
+  "root": "src/lib.rs",
+  "rattle": "rattle-foundation@0.1.0-preview.3",
+  "dependencies": {
+    "fang": { "path": "../fang", "version": "^0.1.0" }
+  }
+}

@@ -18,8 +18,8 @@ use crate::harness::{frame, new_game, survival, survival_mut, Check, take_in_han
 
 const STEP: f32 = 0.05; // seconds a frame: the long ways take a third of the frames
 const LAKES: [[f64; 2]; 2] = [[19000.0, 8000.0], [8000.0, -22000.0]];
-const RIVER: [f64; 4] = [-33143.8, 2502.8, -33346.0, 2258.4]; // a stretch of its middle line
-const FALL: [f64; 4] = [30035.0, -128987.0, 0.634, -0.773]; // a deep spot of a river, and the way across it there
+const RIVER: [f64; 4] = [-26849.1, -17610.9, -26893.6, -17925.1]; // a stretch of its middle line
+const FALL: [f64; 4] = [25764.0, -119961.0, 0.851, 0.525]; // a deep spot of a river, and the way across it there
 
 fn keys(k: u64, buttons: u8) -> Input {
     let mut i = Input::idle(STEP);

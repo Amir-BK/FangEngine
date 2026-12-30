@@ -4,6 +4,9 @@
 // same code is checked against the original JavaScript (world/worldcheck, tools/golden) and benchmarked.
 // All of it is f64/u32 maths with the same operation order as the JavaScript so results agree to the last bit
 // wherever only + - * / and floor are involved.
+//
+// For a program of your own start with land.rs (README.md): it asks all this in metres. The other modules are what the game is built on.
+pub mod land;
 pub mod airbase;
 pub mod airfield;
 pub mod basins;
