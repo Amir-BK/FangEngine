@@ -312,7 +312,7 @@ run plans "$(keys $LAUNCH)" FANG_BLUEPRINT_BUILD=1 -- --launcher & seven=$!
 write_settings "$D/royale.txt"
 run royale "$(keys $DOWN $DOWN $LAUNCH)" -- --launcher & nine=$!
 write_settings "$D/testmap.txt"
-run testmap "$(keys $UP $UP $UP $UP $LAUNCH)" -- --launcher & eight=$!
+run testmap "$(keys $UP $UP $UP $UP $UP $LAUNCH)" -- --launcher & eight=$!
 wait $six $seven $eight $nine
 write_settings "$D/undead.txt"
 run undead "$(keys $DOWN $DOWN $DOWN $LAUNCH)" -- --launcher
