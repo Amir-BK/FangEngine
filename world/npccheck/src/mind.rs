@@ -379,4 +379,52 @@ pub fn run(t: &mut Tally) {
     se.places.push((POST, 6, 400.0, 200.0, 0.15));
     let sc = se.runs(0.5);
     t.line(se.goal.map_or(false, |g| g.0 == AWAY) && sc.sprint, "after a loud shot indoors in Zombie Royale, a veteran sprints out to AWAY");
+
+    // Never gives up on ZONE: even when pathfinding reports no way, it keeps walking inward
+    let mut ng = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    ng.v.zone.on = true;
+    ng.v.zone.outside = true;
+    ng.v.zone.radius = 2000.0;
+    ng.v.zone.bearing = 0.0;
+    ng.places.push((ZONE, 1, 0.0, -1000.0, 1.6));
+    ng.goal = Some((ZONE, 1, 0.0, -1000.0));
+    let mut walked_in = true;
+    for _ in 0..15 {
+        ng.v.way = npcio::Way { on: false, there: false, what: ZONE, id: 1, bearing: 0.0, distance: 1000.0, left: 1000.0 };
+        let c = ng.mind.think(&ng.v).sound();
+        walked_in = walked_in && c.ahead > 0.5;
+    }
+    t.line(walked_in, "outside the circle, a bot never blacklists ZONE and keeps walking inward when no path is ready");
+
+    // No bandaging in the gas when healthy enough to sprint inward
+    let mut nb = stage(Role::Fighter, Nature::Hostile, Level::Veteran);
+    nb.v.zone.on = true;
+    nb.v.zone.outside = true;
+    nb.v.zone.radius = 2000.0;
+    nb.v.zone.bearing = 0.0;
+    nb.v.me.health = 50.0;
+    nb.v.me.bandages = 2;
+    nb.places.push((ZONE, 1, 0.0, -1000.0, 1.6));
+    let nbc = nb.runs(0.5);
+    t.line(nbc.hand != Hand::Bandage && nb.y < -40.0, &format!("outside the circle at 50 health, a veteran runs inward instead of stopping to bandage (y {})", nb.y.round()));
+
+    // Standing-circle edge discipline: inside a standing circle near its rim, it does not backpedal outward
+    let mut ec = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    ec.v.zone.on = true;
+    ec.v.zone.outside = false;
+    ec.v.zone.shrinks = 0.0;
+    ec.v.zone.radius = 2000.0;
+    ec.v.zone.distance = 1850.0;
+    ec.v.zone.bearing = 0.0; // center ahead (0, -1), wall behind (0, +1)
+    ec.others.push(person(FOE, 1, 0.0, -120.0)); // close foe ahead; default retreat would go to +Y (outside)
+    let mut stayed_in = true;
+    for _ in 0..30 {
+        ec.v.zone.bearing = ec.sees(0.0, -1000.0).0;
+        let c = ec.step();
+        if ec.y > 40.0 {
+            stayed_in = false;
+        }
+        let _ = c;
+    }
+    t.line(stayed_in, &format!("near the rim of a standing circle, a bot does not backpedal into the gas (y {})", ec.y.round()));
 }
