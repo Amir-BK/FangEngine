@@ -18,7 +18,7 @@ walking, aiming, shooting and bandaging take from the same few action points. Wh
 The base, its barracks, tents, firing range and the gap in its wall are the island's own (the seed's), so the world's stamp does not change. The mission's own edits, wrecks to hide behind and rocks before the walls, and the trees
 round it taken away because they hide everybody from above, are laid over the world in memory when the mode starts, and are in no file.
 
-Everybody is one of the island's people ([npcs.md](npcs.md)) whom nobody drives but this mode (`Driver::Outside`): body, walk, weapon, blood, fall and voice are theirs, and so are glass, doors, tents that come down and craters.
+Everybody is one of the island's people ([npcs.md](npcs.md)) whom nobody drives but this mode (`Driver::Outside`): body, walk, weapon, blood, fall and voice are theirs, and so are glass, doors and craters.
 
 ## How a round is decided
 
@@ -37,6 +37,7 @@ So walls, cars and bodies in the way need no rule of their own, and the number s
 | `world/worldlib/src/squad.rs` | who sees whom, orders, turns, interrupts, the mission |
 | `world/worldlib/src/squadplan.rs` | what the others do in their turn, and the four when they play by themselves (`squad auto`) |
 | `world/worldlib/src/squadview.rs` | pointer, keys, camera |
+| `world/worldlib/src/squadpanel.rs` | cards and buttons: where they lie, what they cost, whether they can be had; a click on a button is its key |
 | `world/worldvk/src/squaddraw.rs` | marks on the ground, cards, plates, the briefing and the result |
 | `world/worldvk/src/roofcut.rs` | the base's houses without what is above 1.5 m, where somebody is seen inside, or everywhere with V |
 

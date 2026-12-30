@@ -146,6 +146,7 @@ people in, seen from above: cut Linnet loose and bring them back to the truck. T
 
 You walk freely until somebody sees somebody. Then it goes in turns, and everything takes from the points on a person's card. After two rounds without anybody in sight you walk freely again.
 
+- **Buttons:** the row at the foot of the picture has everything the chosen one can do, with its key and its price in points; what cannot be done now is dim. A click is as good as the key.
 - **Whom:** **1** to **5** or a click on somebody or their card; **Space** the next one.
 - **Go:** click the ground. In a turn the line on the ground is how far one gets, and the pointer says what the way costs. Outside a turn **Shift** and a click sends all of them.
 - **Shoot:** click an enemy. The pointer says how likely it is to hit and what it costs. **Right click** aims better, for more points; **F** is for a burst, **R** loads. Distance, what hides the target, and what stands in the way all

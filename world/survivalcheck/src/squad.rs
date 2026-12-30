@@ -1,9 +1,10 @@
 // squad - Squad (worldlib's squad.rs): the mission begins as it should; the four by themselves bring it to an end; what a shot costs, that a wall stops it, that nobody walks
 // farther than his points go; and Enter begins again. TRACE=1 tells what goes on; GAMES=n plays n missions and says how they went (for balancing).
 
-use fang::host::{KEY_FIRE, KEY_RESTART};
+use fang::host::{BUTTON_LEFT, KEY_1, KEY_C, KEY_FIRE, KEY_RESTART};
 use survival::squad as rules;
 use worldlib::game::Game;
+use worldlib::invwin::Rect;
 use worldlib::squad::{Act, Phase, Squad};
 use worldlib::squadplan::Order;
 
@@ -30,6 +31,20 @@ fn keys(g: &mut Game, frames: u32, keys: u64) {
     let mut i = input(keys, 0);
     i.dt = STEP;
     for _ in 0..frames {
+        g.update(&i);
+        g.update_horde(&i);
+    }
+}
+
+// A click in the middle of that part of the panel.
+fn click(g: &mut Game, on: Rect) {
+    if let Some(q) = g.squad.as_mut() {
+        q.view.pointer = [(on.x + on.w / 2) as f64, (on.y + on.h / 2) as f64];
+    }
+    let mut i = input(0, 0);
+    i.dt = STEP;
+    for b in [BUTTON_LEFT, 0] {
+        i.buttons = b;
         g.update(&i);
         g.update_horde(&i);
     }
@@ -179,6 +194,17 @@ pub fn run(c: &mut Check) {
         tells(squad(&g));
     }
     c.line(squad(&g).phase == Phase::Free, "squad: nobody sees them where they begin");
+
+    let (card, crouch) = {
+        let q = squad(&g);
+        (q.card_place(rules::STITCH), q.button_place(q.buttons().iter().position(|b| b.key == KEY_C).unwrap_or(0)))
+    };
+    click(&mut g, card);
+    click(&mut g, crouch);
+    let low = squad(&g).units.iter().filter(|u| u.low).count();
+    c.line(squad(&g).chosen == rules::STITCH && squad(&g).units[rules::STITCH].low && low == 1, "squad: a click on a card chooses, one on a button does what its key does");
+    keys(&mut g, 2, KEY_C);
+    keys(&mut g, 2, KEY_1);
 
     // a fight on order: one of theirs is put before the gate, twelve metres from Deacon
     let shot = {

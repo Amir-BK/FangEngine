@@ -6,7 +6,7 @@ use crate::obstacle::Obstacle;
 use crate::world::World;
 
 pub const CELL: f64 = 20.0; // game units
-const WIDE: f64 = 9.0; // half of who walks there (the body has 12: it slides along what it grazes)
+const WIDE: f64 = 12.0; // half of who walks there (BODY_RADIUS)
 const UP: f64 = 45.0; // nobody goes higher over the ground than this
 const FAR: u32 = 1 << 30;
 const OPEN: usize = 32; // the buckets of a search: more than a step costs
@@ -102,7 +102,7 @@ impl Grid {
                     continue;
                 }
                 let (mut px, mut py) = (x, y);
-                if world.collide_circle(&mut px, &mut py, WIDE, to, &mut near) && (px - x).hypot(py - y) > 3.0 {
+                if world.collide_circle(&mut px, &mut py, WIDE, to, &mut near) && (px - x).hypot(py - y) > 1.0 {
                     continue; // (perhaps from another side it is another height)
                 }
                 seen[j] = true;
@@ -113,6 +113,18 @@ impl Grid {
         }
         doors(world, mid, half, &mut was, false);
         g
+    }
+
+    // Nobody gets through at (x, y), as somebody at `from` has found out.
+    pub fn shut(&mut self, x: f64, y: f64, fx: f64, fy: f64) {
+        let here = self.at(fx, fy);
+        for (dx, dy) in [(0.0, 0.0), (6.0, 0.0), (-6.0, 0.0), (0.0, 6.0), (0.0, -6.0)] {
+            if let Some(i) = self.at(x + dx, y + dy) {
+                if Some(i) != here {
+                    self.free[i] = false;
+                }
+            }
+        }
     }
 
     pub fn at(&self, x: f64, y: f64) -> Option<usize> {
@@ -259,7 +271,7 @@ impl Grid {
         }
         let (ux, uy) = ((q.0 - p.0) / long, (q.1 - p.1) / long);
         let steps = (long / 5.0).ceil() as i32;
-        for side in [-7.0, 0.0, 7.0] {
+        for side in [-9.0, 0.0, 9.0] {
             let mut z = self.z[a];
             for k in 0..steps + 1 {
                 let t = k as f64 / steps as f64;

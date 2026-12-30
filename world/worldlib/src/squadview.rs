@@ -10,6 +10,7 @@ use survival::weapon;
 use crate::game::Game;
 use crate::squad::{ahead, flat, Phase, Squad};
 use crate::squadgrid::long;
+use crate::squadpanel::{self, Spot};
 use crate::squadplan::Order;
 use crate::world::World;
 
@@ -37,6 +38,7 @@ pub struct View {
 }
 
 pub struct Hover {
+    pub spot: Option<Spot>, // of the panel: then nothing on the ground
     pub unit: Option<usize>,
     pub cell: Option<usize>,
     pub at: [f64; 3],
@@ -48,7 +50,7 @@ pub struct Hover {
 
 impl Hover {
     pub fn none() -> Hover {
-        Hover { unit: None, cell: None, at: [0.0; 3], way: Vec::new(), cost: 0, odds: 0.0, of: (usize::MAX, 0, 0, false, 0, [0; 2], [0; 2]) }
+        Hover { spot: None, unit: None, cell: None, at: [0.0; 3], way: Vec::new(), cost: 0, odds: 0.0, of: (usize::MAX, 0, 0, false, 0, [0; 2], [0; 2]) }
     }
 }
 
@@ -170,6 +172,19 @@ impl Squad {
         let p = self.view.pointer;
         let mut best = CLICKED * u;
         self.hover.unit = None;
+        self.hover.spot = self.spot(p);
+        match self.hover.spot {
+            None => {}
+            Some(s) => {
+                if let Spot::Card(i) = s {
+                    self.hover.unit = Some(i);
+                }
+                self.hover.cell = None;
+                self.hover.way.clear();
+                self.hover.cost = 0;
+                return;
+            }
+        }
         for i in 0..self.units.len() {
             let o = &self.units[i];
             if !o.alive || !o.ours && !o.seen {
@@ -318,8 +333,8 @@ impl Squad {
     }
 
     pub(crate) fn keys(&mut self, world: &World, input: &Input) {
-        let pressed = input.keys & !self.held.0;
-        let clicked = input.buttons & !self.held.1;
+        let mut pressed = input.keys & !self.held.0;
+        let mut clicked = input.buttons & !self.held.1;
         self.held = (input.keys, input.buttons);
         if pressed & KEY_Q != 0 {
             self.view.yaw_to = wrap(self.view.yaw_to + 0.7853982);
@@ -329,7 +344,7 @@ impl Squad {
         }
         self.moves_view(input);
         if self.phase == Phase::Brief {
-            if pressed & (KEY_RESTART | KEY_FIRE) != 0 || clicked & BUTTON_LEFT != 0 || self.auto {
+            if pressed & (KEY_RESTART | KEY_FIRE) != 0 || clicked & BUTTON_LEFT != 0 || self.auto && self.stood {
                 self.phase = Phase::Free;
                 self.say(self.chosen, Say::Picked);
             }
@@ -339,6 +354,19 @@ impl Squad {
             return;
         }
         self.points(world);
+        // a button is its key
+        if let (Some(s), true) = (self.hover.spot, clicked & BUTTON_LEFT != 0) {
+            clicked &= !BUTTON_LEFT;
+            match s {
+                Spot::Button(n) => match self.buttons().get(n) {
+                    Some(b) if b.key == squadpanel::AIM => clicked |= BUTTON_RIGHT,
+                    Some(b) => pressed |= b.key,
+                    None => {}
+                },
+                Spot::Card(i) => pressed |= [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5][i.min(4)],
+                Spot::Gun => {}
+            }
+        }
         for (n, key) in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5].iter().enumerate() {
             if pressed & key != 0 && n < self.units.len() && self.units[n].ours && self.units[n].alive && !self.units[n].bound {
                 if self.chosen == n {

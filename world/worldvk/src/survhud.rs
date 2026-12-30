@@ -20,7 +20,7 @@ use worldlib::survive::{EventKind, Survival};
 use worldlib::survive_loot::{Container, Search};
 use worldlib::survive_npcs::PLAYER;
 
-use crate::invpics::Pictures;
+use crate::invpics::{Pictures, Portrait};
 
 pub use worldlib::invwin::Rect;
 
@@ -101,6 +101,7 @@ pub struct SurvHud {
     pub win: Window,            // the inventory window
     pub craft: crate::craftdraw::CraftHud, // focused 3D blueprint overlay
     pub pics: Option<Pictures>, // of the things and the figure, made at the first frame of a life in survival
+    pub faces: Vec<Portrait>,   // of the four in Squad, and of whom they came for
     pub half: bool,             // Ctrl is held: half a stack goes
     prev_buttons: u8,
     prev_seconds: f64,
@@ -282,6 +283,7 @@ impl SurvHud {
             log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
             logged: String::new(),
             pulse_at: -1.0,
+            faces: Vec::new(),
             demo: std::env::var("FANG_SURVHUD_DEMO").unwrap_or_default(),
         }
     }
@@ -317,6 +319,15 @@ impl SurvHud {
             }
         }
         self.prev_seconds = s.seconds;
+        if let Some(q) = &game.squad {
+            for (n, k) in q.units.iter().filter(|k| k.ours).enumerate() {
+                if n >= self.faces.len() {
+                    self.faces.push(Portrait::new(k.look));
+                } else if !self.faces[n].shows(&k.look) {
+                    self.faces[n] = Portrait::new(k.look);
+                }
+            }
+        }
         if self.pics.is_none() {
             self.pics = Some(Pictures::new());
         }

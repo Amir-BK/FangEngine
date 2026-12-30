@@ -207,7 +207,7 @@ impl SurvHud {
             return;
         }
         if let Some(q) = &game.squad {
-            crate::squaddraw::draw(gpu, game, q, map);
+            crate::squaddraw::draw(gpu, game, q, self, map);
             return;
         }
         if let Some(r) = &game.rush {

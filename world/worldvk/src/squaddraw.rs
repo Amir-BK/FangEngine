@@ -9,14 +9,18 @@ use fangvk::mesh::{push_batch, Vertex};
 use survival::squad::{self as rules, METRE};
 use survival::weapon;
 use worldlib::game::Game;
+use worldlib::invwin::Rect;
 use worldlib::shapes::{pt, quad_out};
 use worldlib::squad::{Phase, Squad, Unit};
 use worldlib::squadgrid::CELL;
+use worldlib::squadpanel::{scale, Spot};
 
 use crate::ink::{self, DIM, GREY, PLATE, RED, SOFT, WHITE};
 use crate::screen::{banner, keys_at, prompt, size};
+use crate::survhud::SurvHud;
 
 const EDGE: f32 = 24.0;
+const NEARER: f64 = 12.0;
 const OVER: f64 = 1.6; // game units: so high over the ground lie the marks
 
 // ---- on the ground
@@ -24,6 +28,7 @@ const OVER: f64 = 1.6; // game units: so high over the ground lie the marks
 struct Marks<'a> {
     b: Batch,
     game: &'a Game,
+    eye: [f64; 3],
 }
 
 impl<'a> Marks<'a> {
@@ -32,6 +37,10 @@ impl<'a> Marks<'a> {
         let first = self.b.positions.len() as u32;
         let mut mid = [0.0; 3];
         for q in p.iter() {
+            // (nearer to the eye, in its place in the picture: paving and stones stand a hand higher than the squares know)
+            let to = [self.eye[0] - q[0], self.eye[1] - q[1], self.eye[2] - q[2]];
+            let near = NEARER / (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(NEARER);
+            let q = [q[0] + to[0] * near, q[1] + to[1] * near, q[2] + to[2] * near];
             self.b.positions.push(pt(q[0] - ox, q[2], q[1] - oy));
             for k in 0..3 {
                 mid[k] += q[k] * 0.25;
@@ -74,7 +83,7 @@ pub fn world(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
     if q.phase == Phase::Brief || q.over() {
         return;
     }
-    let mut m = Marks { b: Batch::new(), game: game };
+    let mut m = Marks { b: Batch::new(), game: game, eye: q.view.eye };
     let thick = (q.view.far * 0.0022).max(1.2);
     let mine = &q.units[q.chosen];
     // how far the points go
@@ -177,7 +186,7 @@ fn many(n: i32, one: &str, more: &str) -> String {
     format!("{} {}", n, if n == 1 { one } else { more })
 }
 
-pub fn draw(gpu: &mut Gpu, game: &Game, q: &Squad, map: bool) {
+pub fn draw(gpu: &mut Gpu, game: &Game, q: &Squad, hud: &SurvHud, map: bool) {
     if map {
         return;
     }
@@ -198,11 +207,10 @@ pub fn draw(gpu: &mut Gpu, game: &Game, q: &Squad, map: bool) {
     heads(gpu, q, u, text);
     let edge = (EDGE * u) as i32;
     // what is to be done
-    let mut y = (16.0 * u) as i32;
+    let y = (18.0 * u) as i32;
     let bound = q.captive().map_or(false, |c| q.units[c].bound);
-    gpu.hud_words(edge, y, text, WHITE, 1.0, if bound { "Find Linnet in the barracks" } else { "Bring Linnet back to the truck" });
-    y += 13 * text;
-    gpu.hud_words(edge, y, text, SOFT, 1.0, &many(q.units.iter().filter(|e| !e.ours && !e.alive).count() as i32, "of them down", "of them down"));
+    let down = q.units.iter().filter(|e| !e.ours && !e.alive).count();
+    plate(gpu, edge, y, text, &[(String::from(if bound { "Find Linnet in the barracks" } else { "Bring Linnet back to the truck" }), WHITE), (format!("{} of them down", down), GREY)]);
     // whose turn it is
     let (what, c) = match q.phase {
         Phase::Ours => (String::from("Your turn"), WHITE),
@@ -210,22 +218,30 @@ pub fn draw(gpu: &mut Gpu, game: &Game, q: &Squad, map: bool) {
         Phase::Stopped => (format!("{} may act first", q.units[q.chosen].f.name), WHITE),
         _ => (String::new(), WHITE),
     };
-    middle(gpu, w / 2, (16.0 * u) as i32, ink::big(text), c, &what);
     if q.in_turns() {
-        ends(gpu, w - edge, (16.0 * u) as i32, text, SOFT, &format!("Round {}", q.round));
+        let round = format!("Round {}", q.round);
+        let long = gpu.hud_words_width(ink::big(text), &what).max(gpu.hud_words_width(text, &round));
+        gpu.hud_panel(w / 2 - long / 2 - 10 * text, (10.0 * u) as i32, long + 20 * text, (8.0 * u) as i32 + 26 * text, PLATE, 0.72);
+        middle(gpu, w / 2, (18.0 * u) as i32, ink::big(text), c, &what);
+        middle(gpu, w / 2, (18.0 * u) as i32 + 7 * ink::big(text) + 3 * text, text, GREY, &round);
     }
     if q.told_for > 0.0 {
-        middle(gpu, w / 2, (46.0 * u) as i32, text, if q.bad { RED } else { SOFT }, &q.told);
+        let long = gpu.hud_words_width(text, &q.told);
+        plate(gpu, w / 2 - long / 2, (78.0 * u) as i32, text, &[(q.told.clone(), if q.bad { RED } else { WHITE })]);
     }
-    let top = cards(gpu, q, u, text);
-    chosen(gpu, q, u, text, top);
-    let foot = h - (6.0 * u) as i32;
+    // (the panel's own size: it has to fit a narrow picture)
+    let own = scale(q.view.size) as f32;
+    let own_text = size(14.0 * own);
+    cards(gpu, q, hud, own, own_text);
     if q.auto {
-        keys_at(gpu, foot, u, 0.9, &["W A S D", "look round", "Q E", "turn", "Wheel", "nearer", "V", "roofs"]);
-    } else if q.in_turns() {
-        keys_at(gpu, foot, u, 0.9, &["Click", "go, shoot", "Right click", "aim", "F", "burst", "C", "crouch", "R", "reload", "G", "grenade", "B", "bandage", "Space", "next", "Enter", "end turn"]);
+        keys_at(gpu, h - (6.0 * u) as i32, u, 0.9, &["W A S D", "look round", "Q E", "turn", "Wheel", "nearer", "V", "roofs"]);
     } else {
-        keys_at(gpu, foot, u, 0.9, &["Click", "go", "Shift click", "all go", "C", "crouch", "B", "bandage", "Space", "next", "W A S D", "look round", "Q E", "turn", "Wheel", "nearer", "V", "roofs"]);
+        chosen(gpu, q, hud, own, own_text);
+        buttons(gpu, q, own, own_text);
+        if !q.in_turns() {
+            // until somebody is seen there is time to learn how one looks round
+            keys_at(gpu, q.card_place(0).y - (8.0 * u) as i32, u, 0.9, &["Click", "go", "Shift click", "all go", "W A S D", "look round", "Q E", "turn", "Wheel", "nearer"]);
+        }
     }
     if !q.auto {
         pointer(gpu, game, q, u, text);
@@ -264,74 +280,98 @@ fn heads(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
     }
     for n in q.numbers.iter() {
         if let Some(p) = q.view.seen([n.at[0], n.at[1], n.at[2] + 40.0 + 26.0 * n.age]) {
-            middle(gpu, p[0] as i32, p[1] as i32 - 8 * text, ink::big(text), if n.bad { RED } else { WHITE }, &n.text);
+            middle(gpu, p[0] as i32, (p[1] as i32 - 8 * text).max((100.0 * u) as i32), ink::big(text), if n.bad { RED } else { WHITE }, &n.text);
         }
     }
 }
 
-// The five at the bottom. Where they begin, from the top.
-fn cards(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) -> i32 {
-    let (w, h) = (gpu.width(), gpu.height());
+// Those at the bottom: a face, a name, blood, points and rounds.
+fn cards(gpu: &mut Gpu, q: &Squad, hud: &SurvHud, u: f32, text: i32) {
     let small = size(12.0 * u);
-    let list: Vec<usize> = (0..q.units.len()).filter(|i| q.units[*i].ours && !q.units[*i].bound).collect();
-    let (wide, high, gap) = ((172.0 * u) as i32, (62.0 * u) as i32, (8.0 * u) as i32);
-    let y = h - (22.0 * u) as i32 - high;
-    let mut x = (w - list.len() as i32 * (wide + gap) + gap) / 2;
-    let pad = (9.0 * u) as i32;
-    for i in list {
+    let pad = (8.0 * u) as i32;
+    for (n, i) in q.cards().iter().enumerate() {
+        let (i, r) = (*i, q.card_place(n));
         let k = &q.units[i];
         let picked = i == q.chosen;
         let (back, c, soft) = if picked { (WHITE, PLATE, PLATE) } else if k.alive { (PLATE, WHITE, GREY) } else { (PLATE, DIM, DIM) };
-        gpu.hud_panel(x, y, wide, high, back, if picked { 0.95 } else { 0.72 });
-        gpu.hud_words(x + pad, y + pad, text, c, 1.0, k.f.name);
-        let right = x + wide - pad;
+        gpu.hud_panel(r.x, r.y, r.w, r.h, back, if picked { 0.95 } else if q.hover.spot == Some(Spot::Card(i)) { 0.92 } else { 0.76 });
+        let face = Rect { x: r.x, y: r.y, w: (56.0 * u) as i32, h: r.h };
+        gpu.hud_panel(face.x, face.y, face.w, face.h, DIM, if k.alive { 0.55 } else { 0.2 });
+        if let (true, Some(p)) = (k.alive, hud.faces.get(i)) {
+            p.head(gpu, face);
+        }
+        let (x, right) = (r.x + face.w + pad, r.x + r.w - pad);
+        gpu.hud_words(x, r.y + pad, text, c, 1.0, k.f.name);
         if !k.alive {
-            ends(gpu, right, y + pad, text, RED, "Dead");
-        } else {
-            if q.in_turns() {
-                ends(gpu, right, y + pad, text, if k.ap < 4 { if picked { c } else { DIM } } else { c }, &format!("{}", k.ap));
-            } else {
-                ends(gpu, right, y + pad, text, soft, &format!("{}", i + 1));
-            }
-            let line = y + pad + 12 * text;
-            blood(gpu, x + pad, line, wide - 2 * pad, ((4.0 * u) as i32).max(3), k, c, if picked { GREY } else { DIM });
-            let foot = y + high - pad - 7 * small;
-            if k.bleeds {
-                gpu.hud_words(x + pad, foot, small, RED, 1.0, "Bleeding");
-            } else {
-                gpu.hud_words(x + pad, foot, small, soft, 1.0, if k.low { "Crouched" } else { k.f.trade });
-            }
-            if k.f.gun.is_some() {
-                ends(gpu, right, foot, small, if k.loaded == 0 { RED } else { soft }, &format!("{}/{}", k.loaded, k.spare));
+            gpu.hud_words(x, r.y + r.h - pad - 7 * small, small, RED, 1.0, "Dead");
+            continue;
+        }
+        ends(gpu, right, r.y + pad, text, soft, &format!("{}", if q.in_turns() { k.ap } else { i as i32 + 1 }));
+        let (wide, thin) = (right - x, ((4.0 * u) as i32).max(3));
+        let line = r.y + pad + 11 * text;
+        blood(gpu, x, line, wide, thin, k, c, if picked { GREY } else { DIM });
+        if q.in_turns() {
+            // one notch a point
+            let most = k.f.points().max(k.ap).max(1);
+            let y = line + thin + ((4.0 * u) as i32).max(3);
+            for p in 0..most {
+                let (from, to) = (x + wide * p / most, x + wide * (p + 1) / most);
+                gpu.hud_panel(from, y, (to - from - (u as i32).max(1)).max(1), thin, if p < k.ap { c } else { DIM }, if p < k.ap { 1.0 } else { 0.4 });
             }
         }
-        x += wide + gap;
+        let foot = r.y + r.h - pad - 7 * small;
+        gpu.hud_words(x, foot, small, if k.bleeds { RED } else { soft }, 1.0, if k.bleeds { "Bleeds" } else if k.low { "Low" } else { k.f.trade });
+        if k.f.gun.is_some() && (k.loaded == 0 || k.bleeds || k.low) {
+            ends(gpu, right, foot, small, if k.loaded == 0 { RED } else { soft }, if k.loaded == 0 { "Empty" } else { "" });
+        }
     }
-    y
 }
 
-// What the chosen one holds and how he would shoot, over his card at the right.
-fn chosen(gpu: &mut Gpu, q: &Squad, u: f32, text: i32, _top: i32) {
+// What the chosen one holds and how the next shot would be.
+fn chosen(gpu: &mut Gpu, q: &Squad, hud: &SurvHud, u: f32, text: i32) {
     let k = &q.units[q.chosen];
-    if !k.alive || k.f.gun.is_none() || q.auto {
-        return;
+    let gun = match k.f.gun {
+        Some(g) if k.alive => g,
+        _ => return,
+    };
+    let r = q.gun_place();
+    let (small, pad) = (size(12.0 * u), (8.0 * u) as i32);
+    gpu.hud_panel(r.x, r.y, r.w, r.h, PLATE, 0.76);
+    let picture = Rect { x: r.x + pad, y: r.y + pad / 2, w: r.w * 42 / 100, h: r.h - pad };
+    if let Some(p) = &hud.pics {
+        p.item_within(gpu, gun, picture, r.h, 1.0);
     }
-    let right = gpu.width() - (EDGE * u) as i32;
-    let mut lines: Vec<String> = Vec::new();
-    lines.push(ink::capital(weapon::def(k.weapon).name));
-    lines.push(String::from(if k.burst && rules::bursts(k.weapon) { "Burst of three" } else { "Single shot" }));
-    lines.push(match k.aims { 0 => String::from("From the hip"), 1 => String::from("Aimed"), 2 => String::from("Aimed well"), _ => String::from("Aimed long") });
-    if k.grenades > 0 {
-        lines.push(many(k.grenades as i32, "grenade", "grenades"));
-    }
-    if k.bandages > 0 {
-        lines.push(many(k.bandages as i32, "bandage", "bandages"));
-    }
-    let step = 13 * text;
-    let mut y = gpu.height() - (30.0 * u) as i32 - step * lines.len() as i32;
-    for (i, l) in lines.iter().enumerate() {
-        ends(gpu, right, y, text, if i == 0 { WHITE } else { SOFT }, l);
-        y += step;
+    let x = picture.x + picture.w + pad;
+    gpu.hud_words(x, r.y + pad, text, WHITE, 1.0, &ink::capital(weapon::def(k.weapon).name));
+    let how = match (k.burst && rules::bursts(k.weapon), k.aims) {
+        (true, 0) => "Burst, from the hip",
+        (true, 1) => "Burst, aimed",
+        (true, _) => "Burst, aimed well",
+        (false, 0) => "From the hip",
+        (false, 1) => "Aimed",
+        (false, 2) => "Aimed well",
+        _ => "Aimed long",
+    };
+    gpu.hud_words(x, r.y + pad + 12 * text, small, SOFT, 1.0, how);
+    let foot = r.y + r.h - pad - 7 * small;
+    gpu.hud_words(x, foot, small, if k.loaded == 0 { RED } else { WHITE }, 1.0, &many(k.loaded as i32, "round", "rounds"));
+    ends(gpu, r.x + r.w - pad, foot, small, GREY, &format!("{} more", k.spare));
+}
+
+fn buttons(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
+    let small = size(12.0 * u);
+    let pad = (7.0 * u) as i32;
+    for (n, b) in q.buttons().iter().enumerate() {
+        let r = q.button_place(n);
+        let over = q.hover.spot == Some(Spot::Button(n));
+        let (back, c, soft) = if b.on || over && b.can { (WHITE, PLATE, PLATE) } else { (PLATE, if b.can { WHITE } else { DIM }, if b.can { GREY } else { DIM }) };
+        gpu.hud_panel(r.x, r.y, r.w, r.h, back, if b.on || over { 0.95 } else if b.can { 0.76 } else { 0.5 });
+        gpu.hud_words(r.x + pad, r.y + pad, text, c, 1.0, b.name);
+        let foot = r.y + r.h - pad + small - 7 * small;
+        gpu.hud_words(r.x + pad, foot, small, soft, 1.0, b.word);
+        if b.price > 0 {
+            ends(gpu, r.x + r.w - pad, foot, small, c, &format!("{}", b.price));
+        }
     }
 }
 
@@ -344,6 +384,16 @@ fn pointer(gpu: &mut Gpu, _game: &Game, q: &Squad, u: f32, text: i32) {
         for (dx, dy, a, b) in [(-l, 0, l - 3 * t, t), (3 * t, 0, l - 3 * t, t), (0, -l, t, l - 3 * t), (0, 3 * t, t, l - 3 * t)] {
             gpu.hud_panel(x + dx, y + dy, a, b, WHITE, 1.0);
         }
+    }
+    if let Some(s) = q.hover.spot {
+        if let Spot::Button(n) = s {
+            if let Some(b) = q.buttons().get(n) {
+                let long = gpu.hud_words_width(text, &b.tip);
+                let x = x.min(gpu.width() - long - 8 * text).max(8 * text);
+                plate(gpu, x, q.card_place(0).y - 14 * text, text, &[(b.tip.clone(), SOFT)]);
+            }
+        }
+        return;
     }
     if !q.orders(q.chosen) {
         return;

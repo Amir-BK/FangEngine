@@ -189,7 +189,8 @@ pub mod airlift; // Airlift: supplies between the colonies by helicopter
 pub mod squad; // Squad: four against a walled base, in turns
 pub mod squadgrid; // its ground in squares,
 pub mod squadplan; // what the others decide,
-pub mod squadview; // and the pointer, the keys and the camera
+pub mod squadview; // the pointer, the keys and the camera,
+pub mod squadpanel; // and the cards and buttons
 pub mod airpilot; // somebody who plays it with its keys, for checks and films
 pub mod hook; // the line under a helicopter, and the crate on it
 pub mod rush; // Onslaught: a run of it, on survival's body and world

@@ -53,7 +53,7 @@ pub enum Phase {
 }
 
 pub enum Act {
-    Walk { way: Vec<[f64; 3]>, k: usize, stuck: f64, near: f64, then: Option<usize> }, // then: that one is cut loose, or bandaged
+    Walk { way: Vec<[f64; 3]>, k: usize, stuck: f64, turned: i32, near: f64, then: Option<usize> }, // then: that one is cut loose, or bandaged
     Shoot { at: usize, rounds: u8, nth: u8, aims: i32, t: f64, out: bool },
     Throw { to: [f64; 3], t: f64, thrown: bool },
     Reload { t: f64 },
@@ -66,6 +66,7 @@ pub struct Unit {
     pub ours: bool,
     pub who: usize, // in squad::SQUAD, or FOES
     pub f: Fighter,
+    pub look: Outfit,
     pub bound: bool, // still to be cut loose
     pub at: [f64; 3],
     pub hp: f64,
@@ -135,6 +136,7 @@ pub struct Squad {
     pub(crate) wait: f64, // seconds until the next of theirs does something
     looks: f64,
     renew: bool, // the ground is to be looked over again
+    pub(crate) stood: bool, // and has been, since the last car was set down
     pub(crate) held: (u64, u8),
     pub(crate) dt: f64,
     pub(crate) dice: Rng,
@@ -458,7 +460,7 @@ impl Squad {
         if way.is_empty() || !self.pays(i, rules::walk(long(self.units[i].at, &way) / METRE, self.units[i].low)) {
             return false;
         }
-        self.units[i].act = Some(Act::Walk { way: way, k: 0, stuck: 0.0, near: 1.0e9, then: then });
+        self.units[i].act = Some(Act::Walk { way: way, k: 0, stuck: 0.0, turned: 0, near: 1.0e9, then: then });
         self.units[i].moved = true;
         true
     }
@@ -852,7 +854,7 @@ impl Squad {
             turn.abs()
         };
         match &mut act {
-            Act::Walk { way, k: at, stuck, near, then } => {
+            Act::Walk { way, k: at, stuck, turned, near, then } => {
                 let to = way[*at];
                 let far = flat(here, to);
                 let last = *at + 1 == way.len();
@@ -876,16 +878,29 @@ impl Squad {
                     if far < *near - 1.0 {
                         *near = far;
                         *stuck = 0.0;
-                    } else {
+                    } else if turn < 0.9 {
                         *stuck += dt;
                     }
-                    if *stuck > 1.0 {
-                        // (something small that the squares do not know is in the way: over it)
-                        self.puts(world, s, i, to, yaw_to(here, to));
+                    if *stuck > 0.4 && last && far < 45.0 {
+                        done = true; // (beside somebody, who keeps him off)
+                    } else if *stuck > 0.6 {
+                        // (something that the squares do not know is in the way: from now on they do, and he goes round it)
+                        self.grid.shut(here[0] + dx * 18.0, here[1] + dy * 18.0, here[0], here[1]);
+                        self.field = None;
+                        let goal = way[way.len() - 1];
+                        let round = match (self.field_from(i, 1.0e6), self.grid.nearest(goal[0], goal[1], 2, &self.others(i))) {
+                            (Some(f), Some(c)) => self.grid.way(&f, c),
+                            _ => Vec::new(),
+                        };
+                        *turned += 1;
                         *stuck = 0.0;
                         *near = 1.0e9;
-                        *at += 1;
-                        done = last;
+                        *at = 0;
+                        if round.is_empty() || *turned > 6 {
+                            done = true; // here, then
+                        } else {
+                            *way = round;
+                        }
                     }
                 }
                 if done {
@@ -1203,6 +1218,10 @@ impl Squad {
         self.told_for = (self.told_for - dt).max(0.0);
         self.wait = (self.wait - dt).max(0.0);
         self.feel(s);
+        if !self.stood && self.t > 0.5 {
+            self.stood = true;
+            self.renew = true;
+        }
         if self.renew && s.blasts.lit.is_empty() && s.blasts.booms.iter().all(|b| b.age > 0.5) {
             self.renew = false;
             self.grid = Grid::new(world, (self.site[0], self.site[1]), HALF, (self.exit[0], self.exit[1]));
@@ -1518,10 +1537,11 @@ impl Game {
                 kit.push(f.rounds);
             }
             s.npc_gives(id, &kit);
+            let look = looks_of(mine, post.2, id);
             if let Some(k) = s.npcs.at(id) {
                 let n = &mut s.npcs.list[k];
                 n.driver = Driver::Outside;
-                n.wears = Some(looks_of(mine, post.2, id));
+                n.wears = Some(look);
                 n.needs.health = f.health;
             }
             units.push(Unit {
@@ -1529,6 +1549,7 @@ impl Game {
                 ours: mine,
                 who: post.2,
                 f: f,
+                look: look,
                 bound: mine && post.2 == rules::CAPTIVE,
                 at: at,
                 hp: f.health,
@@ -1590,7 +1611,8 @@ impl Game {
             took: 0.0,
             wait: 0.0,
             looks: 0.0,
-            renew: true, // (the cars stand in the way only from the first step on)
+            renew: true, // (the cars stand in the way only a few steps later)
+            stood: false,
             held: (!0, 0xff),
             dt: 0.0,
             dice: Rng::new(0x5a17 ^ runs.wrapping_mul(0x9e37_79b1) | 1),

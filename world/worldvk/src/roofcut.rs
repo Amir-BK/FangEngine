@@ -14,7 +14,7 @@ const OVER: f64 = 50.0; // over the floor: there it is cut
 const EAVES: f64 = 45.0; // so far beyond the walls
 const TENTS: [f64; 3] = [-840.0, -545.0, -250.0]; // outposts.rs: the middles of the tents, south of the base's
 const TENT_Y: f64 = 716.0;
-const TENT: (f64, f64) = (125.0, 185.0);
+const TENT: (f64, f64) = (146.0, 214.0); // with its ropes
 
 pub struct Kept {
     pub slot: usize,
