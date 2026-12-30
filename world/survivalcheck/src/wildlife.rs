@@ -8,9 +8,13 @@ use survival::senses::Mind;
 use worldgen::furnish::{Piece, OF_SEED};
 use worldgen::houseplan::ROOM_KITCHEN;
 use worldlib::chunk::WATER_Y;
+use worldlib::fauna_sim::{FaunaSim, Sight};
+use worldlib::game::SEEDS;
 use worldlib::obstacle::{Obstacle, KIND_ROCK};
 use worldlib::survive_loot::{room_things, shape, Loot};
+use worldlib::walker;
 use worldlib::wildlife::{draw_all, goes, Animal, EcoContext, EcoEvents, FireSpot, Threat, Wildlife, BOAR, CROW, DEER, FOX, RABBIT, WOLF};
+use worldlib::world::World;
 
 use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
 
@@ -136,9 +140,110 @@ fn flat_paddock(g: &mut worldlib::game::Game) {
     slot.lift.clear();
 }
 
+fn sight(world: &World, who: u16, x: f64, y: f64, rise: f64) -> Sight {
+    Sight { who: who, x: walker::grid(x), y: walker::grid(y), z: walker::grid(world.surface(x, y) + rise), sneaks: false, runs: false, on_foot: true, in_reach: true }
+}
+
+// Whom an animal of that kind bites in `steps` steps that is put 40 to the east of the second of two players, who moves `pace` to the west in each, and after how many.
+fn bite(world: &World, kind: u8, a: &Sight, at: (f64, f64), rise: f64, reach: bool, pace: f64, steps: u32) -> Option<(u16, u32)> {
+    let mut sim = FaunaSim::new(7);
+    sim.put(world, kind, at.0 + 40.0, at.1);
+    for n in 0..steps {
+        let mut b = sight(world, 9, at.0 - pace * n as f64, at.1, rise);
+        b.on_foot = false; // (so that no others are laid out round them)
+        b.in_reach = reach;
+        let mut a = *a;
+        a.on_foot = false;
+        let got = sim.step(world, &[a, b], &[], n);
+        if let Some(who) = got.bitten.first() {
+            return Some((*who, n));
+        }
+    }
+    None
+}
+
+// The animals of a server (fauna_sim.rs): they live round every player, wherever in the list and on the island each is, and what bites bites the one beside it.
+fn several(c: &mut Check) {
+    let mut world = World::for_many(SEEDS[walker::SEED], 4);
+    world.pictures = false;
+    walker::dress(&mut world);
+    // two places in the country, far apart: the first two on a coarse grid with dry, open ground
+    let mut spots: Vec<(f64, f64)> = Vec::new();
+    for n in 0..64 {
+        let (cx, cy) = ((n % 8) * 9 - 32, (n / 8) * 9 - 32);
+        world.set_eyes(&[[cx, cy]]);
+        world.settle(cx, cy, 1);
+        let (x, y) = (cx as f64 * 1000.0 + 500.0, cy as f64 * 1000.0 + 500.0);
+        let i = match world.get(cx, cy) {
+            Some(i) => i,
+            None => continue,
+        };
+        let open = world.slots[i].obs.iter().all(|o| (o.x - x).abs() > 160.0 || (o.y - y).abs() > 160.0);
+        let level = [(-120.0, 0.0), (120.0, 0.0), (0.0, 120.0), (0.0, -120.0)].iter().all(|d| (world.surface(x + d.0, y + d.1) - world.surface(x, y)).abs() < 25.0);
+        if open && level && world.surface(x, y) > world.water(x, y) + 20.0 {
+            spots.push((x, y));
+            if spots.len() == 2 {
+                break;
+            }
+        }
+    }
+    if spots.len() < 2 {
+        return c.line(false, "two open places in the country for two players");
+    }
+    let chunks: Vec<[i32; 2]> = spots.iter().map(|p| [(p.0 / 1000.0).floor() as i32, (p.1 / 1000.0).floor() as i32]).collect();
+    world.set_eyes(&chunks);
+    for k in chunks.iter() {
+        world.settle(k[0], k[1], 2);
+    }
+    let (a, b) = (sight(&world, 4, spots[0].0, spots[0].1, 0.0), sight(&world, 9, spots[1].0, spots[1].1, 0.0));
+    let round = |list: &[Animal], p: (f64, f64)| list.iter().filter(|o| (o.x - p.0).abs() < 3000.0 && (o.y - p.1).abs() < 3000.0).count();
+    let mut both = FaunaSim::new(7);
+    let mut alone = [FaunaSim::new(7), FaunaSim::new(7)];
+    both.step(&world, &[a, b], &[], 1);
+    alone[0].step(&world, &[a], &[], 1);
+    alone[1].step(&world, &[b], &[], 1);
+    let (n, m) = (round(both.animals(), spots[0]), round(both.animals(), spots[1]));
+    let same = n == alone[0].animals().len() && m == alone[1].animals().len();
+    let mut ids: Vec<u32> = both.animals().iter().map(|o| o.id).collect();
+    ids.sort();
+    ids.dedup();
+    c.line(n > 0 && m > 0 && same && ids.len() == n + m, &format!("two players far apart have animals round them both, as many as each would have alone: {} and {}, none with the number of another", n, m));
+    // both live on: the first one's going does not take the other one's animals
+    let was: Vec<u32> = both.animals().iter().filter(|o| round(&[**o], spots[1]) == 1).map(|o| o.id).collect();
+    let mut kept = true;
+    for k in 0..40 {
+        both.step(&world, &[b], &[], 2 + k);
+        kept = kept && was.iter().all(|id| both.animals().iter().any(|o| o.id == *id));
+    }
+    c.line(kept && round(both.animals(), spots[0]) == 0, "when the first of them goes, the other one's animals stay, and nobody's go");
+    // sixteen who stand together, or have all left but one, do not leave the last with none
+    let mut crowd: Vec<Sight> = (0..15).map(|k| sight(&world, 20 + k, spots[0].0 + k as f64 * 10.0, spots[0].1, 0.0)).collect();
+    crowd.push(b);
+    let mut many = FaunaSim::new(7);
+    many.step(&world, &crowd, &[], 1);
+    c.line(round(many.animals(), spots[1]) > 0, "the last of sixteen has animals, too");
+
+    for (kind, name) in [(WOLF, "a wolf"), (BOAR, "a boar")] {
+        let stands = bite(&world, kind, &a, spots[1], 0.0, true, 0.0, 90);
+        let after = stands.map_or(0, |s| s.1);
+        let goes = bite(&world, kind, &a, spots[1], 0.0, true, 2.0, 26);
+        let above = bite(&world, kind, &a, spots[1], 60.0, true, 0.0, 90);
+        let apart = bite(&world, kind, &a, spots[1], 0.0, false, 0.0, 90);
+        c.line(stands.map(|s| s.0) == Some(9) && after >= 24 && after < 40, &format!("{} bites the player beside it, not the first of the list, and draws back before: after {} steps", name, after));
+        c.line(goes.is_none() && above.is_none() && apart.is_none(), &format!("{} does not bite who has run on by then, stands on another floor, sits in a car or has only just come", name));
+        let at = world.slot_of(chunks[1][0], chunks[1][1]);
+        let z = world.surface(spots[1].0, spots[1].1);
+        world.slots[at].obs.push(Obstacle::circle(KIND_ROCK, spots[1].0 + 20.0, spots[1].1, 4.0, z - 10.0, z + 200.0));
+        let behind = bite(&world, kind, &a, spots[1], 0.0, true, 0.0, 26);
+        world.slots[at].obs.pop();
+        c.line(behind.is_none(), &format!("nor does {} through what stands between", name));
+    }
+}
+
 pub fn run(c: &mut Check) {
     strides(c);
     provisions(c);
+    several(c);
     let mut g = new_game();
     g.teleport(22500.0, 0.0, 0.0);
     frame(&mut g, &input(0, 0));

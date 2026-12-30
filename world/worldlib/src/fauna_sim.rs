@@ -9,7 +9,9 @@ use crate::angles::wrap_angle;
 use crate::survive::Player;
 use crate::survive_loot::Loot;
 use crate::walker::{angle_of, grid, lies_at};
-use crate::wildlife::{EcoContext, EcoEvents, Threat, Wildlife, CROW};
+use crate::obstacle::Obstacle;
+use crate::survive::CHEST;
+use crate::wildlife::{EcoContext, EcoEvents, Threat, Wildlife, BOAR, CROW, WOLF};
 use crate::world::World;
 
 pub const IDLE: u8 = 0;
@@ -23,15 +25,20 @@ pub const DRESSED: u8 = 6;
 const STEP_DT: f64 = 1.0 / 30.0;
 const MOST_OUT: usize = 256;
 const NEAR_CHUNKS: i32 = 3;
+// An animal that gets at somebody stands and draws back for so many steps (0.8 s, as a zombie does), and only if it can still reach them then does it bite.
+const DRAWS: u16 = 24;
+const LEVEL: f64 = 40.0; // game units: on one floor
 
 #[derive(Clone, Copy)]
 pub struct Sight {
+    pub who: u16,
     pub x: u32,
     pub y: u32,
     pub z: u32,
     pub sneaks: bool,
     pub runs: bool,
-    pub on_foot: bool,
+    pub on_foot: bool,  // neither in nor on a vehicle, nor in the air
+    pub in_reach: bool, // an animal can get at them, and minds them
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +64,16 @@ pub struct OutBeast {
 
 pub struct FaunaStep {
     pub noises: Vec<([u32; 3], u32)>,
+    pub bitten: Vec<u16>, // the players whom a bite has met in this step
+}
+
+// An animal that is about to bite.
+#[derive(Clone, Copy)]
+struct Drawn {
+    beast: u32,
+    who: u16,
+    left: u16,
+    at: [f64; 3],
 }
 
 pub struct FaunaSim {
@@ -66,6 +83,9 @@ pub struct FaunaSim {
     events: EcoEvents,
     zombies_buf: Vec<Threat>,
     bodies_buf: Vec<[f64; 3]>,
+    players: Vec<Player>,
+    drawn: Vec<Drawn>,
+    near: Vec<Obstacle>,
 }
 
 fn state_of(a: &crate::wildlife::Animal) -> u8 {
@@ -111,12 +131,16 @@ impl FaunaSim {
             events: EcoEvents::new(),
             zombies_buf: Vec::new(),
             bodies_buf: Vec::new(),
+            players: Vec::new(),
+            drawn: Vec::new(),
+            near: Vec::new(),
         }
     }
 
     pub fn step(&mut self, world: &World, players: &[Sight], zombies: &[FoeSpot], step: u32) -> FaunaStep {
-        let mut out = FaunaStep { noises: Vec::new() };
+        let mut out = FaunaStep { noises: Vec::new(), bitten: Vec::new() };
         if players.is_empty() {
+            self.drawn.clear();
             return out;
         }
         self.zombies_buf.clear();
@@ -132,44 +156,110 @@ impl FaunaSim {
         // Survival's 30-minute day starting at 08:00.
         let secs = (step as f64) * STEP_DT;
         let hour = (8.0 + secs / 1800.0 * 24.0) % 24.0;
-        let first = players[0];
-        let fp = lies_at([first.x, first.y, first.z]);
-        let player = Player {
-            x: fp.0,
-            y: fp.1,
-            z: fp.2,
-            yaw: 0.0,
-            moving: false,
-            sprinting: first.runs,
-            sneaking: first.sneaks,
-            lying: false,
-            low: 0.0,
-            rise: 0.0,
-            aiming: false,
-            on_foot: first.on_foot,
-            climbing: false,
-            indoors: false,
-            in_reach: true,
-            swimming: false,
-            loud: 0.0,
-        };
+        self.players.clear();
+        for p in players.iter() {
+            let at = lies_at([p.x, p.y, p.z]);
+            self.players.push(Player {
+                x: at.0,
+                y: at.1,
+                z: at.2,
+                yaw: 0.0,
+                moving: false,
+                sprinting: p.runs,
+                sneaking: p.sneaks,
+                lying: false,
+                low: 0.0,
+                rise: 0.0,
+                aiming: false,
+                on_foot: p.on_foot,
+                climbing: false,
+                indoors: false,
+                in_reach: p.in_reach,
+                swimming: false,
+                loud: 0.0,
+            });
+        }
         let ctx = EcoContext {
             hour: hour,
             rain: 0.0,
             shot: false,
-            shot_at: [fp.0, fp.1, fp.2],
+            shot_at: [0.0, 0.0, 0.0],
             zombies: &self.zombies_buf,
             zombie_bodies: &self.bodies_buf,
             fires: &[],
         };
         self.events.clear();
-        self.wildlife.step_eco(world, &player, self.seed, STEP_DT, &ctx, &mut self.loot, &mut self.events);
+        self.wildlife.step_among(world, &self.players, self.seed, STEP_DT, &ctx, &mut self.loot, &mut self.events);
         self.loot.ground.clear();
         for (at, radius) in self.events.noises.iter() {
             let loud = (radius * 256.0).max(0.0).min(u32::MAX as f64) as u32;
             out.noises.push(([grid(at[0]), grid(at[1]), grid(at[2])], loud));
         }
+        self.bites(world, players, &mut out.bitten);
         out
+    }
+
+    // Those that have got at somebody draw back, and bite. As with a zombie's lunge (standin.rs) a wall, a shut door or a floor between protects.
+    fn bites(&mut self, world: &World, players: &[Sight], bitten: &mut Vec<u16>) {
+        let mut k = 0;
+        while k < self.drawn.len() {
+            self.drawn[k].left -= 1;
+            let d = self.drawn[k];
+            let beast = self.wildlife.animals.iter().position(|a| a.id == d.beast && a.alive());
+            let prey = players.iter().position(|p| p.who == d.who && p.in_reach);
+            let (i, j) = match (beast, prey) {
+                (Some(i), Some(j)) => (i, j),
+                _ => {
+                    self.drawn.remove(k);
+                    continue;
+                }
+            };
+            // (its legs are the ecosystem's, which would have it go on)
+            let a = &mut self.wildlife.animals[i];
+            a.x = d.at[0];
+            a.y = d.at[1];
+            a.z = d.at[2];
+            a.speed = 0.0;
+            if d.left > 0 {
+                k += 1;
+                continue;
+            }
+            self.drawn.remove(k);
+            let a = self.wildlife.animals[i];
+            let p = &self.players[j];
+            let def = fauna::def(a.kind);
+            let far = ((a.x - p.x) * (a.x - p.x) + (a.y - p.y) * (a.y - p.y)).sqrt();
+            if far <= def.attack_range && (a.z - p.z).abs() < LEVEL && world.sight_blocked([a.x, a.y, a.z + def.height], [p.x, p.y, p.z + CHEST], &mut self.near).is_none() {
+                bitten.push(d.who);
+            }
+        }
+        for h in self.events.player_hits.iter() {
+            if !self.drawn.iter().any(|d| d.beast == h.beast) {
+                self.drawn.push(Drawn { beast: h.beast, who: players[h.whom].who, left: DRAWS, at: h.at });
+            }
+        }
+    }
+
+    // How far the nearest animal that bites is from a place in plan, squared, in 256ths of a game unit: for where somebody can arrive.
+    pub fn nearest_biter(&self, at: [u32; 3]) -> u64 {
+        let p = lies_at(at);
+        let mut least = 1.0e12f64;
+        for a in self.wildlife.animals.iter() {
+            if a.alive() && (a.kind == WOLF || a.kind == BOAR) {
+                least = least.min((a.x - p.0) * (a.x - p.0) + (a.y - p.1) * (a.y - p.1));
+            }
+        }
+        (least * 65536.0) as u64
+    }
+
+    // For the checks: an animal at a place, and all that there are.
+    pub fn put(&mut self, world: &World, kind: u8, x: f64, y: f64) -> u32 {
+        self.wildlife.spawn_here(world, kind, x, y, 1, false, false);
+        self.wildlife.animals.last().map_or(0, |a| a.id)
+    }
+
+    pub fn animals(&self) -> &[crate::wildlife::Animal] {
+        &self.wildlife.animals
     }
 
     pub fn strike(&mut self, from: [u32; 3], aim: u16) -> Option<u32> {

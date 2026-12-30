@@ -32,7 +32,7 @@ const IN_VIEW: u64 = 236584960000;
 /// For so many steps one who has come to the island has seen nothing yet, but nobody is put as near as this (600), and for so many no zombie takes notice.
 const FRESH: u32 = 90;
 const FRESH_CLEAR: u64 = 23592960000;
-const UNNOTICED: u32 = 300;
+pub const UNNOTICED: u32 = 300;
 /// Steps from one look round to the next, and from one footstep to the next that is heard.
 const LOOK_EVERY: u32 = 6;
 const STEP_EVERY: u32 = 18;
@@ -60,17 +60,17 @@ const TOUCH: u64 = 121176064;
 
 /// Somebody on the island, as the zombies have them.
 #[derive(Clone, Copy)]
-struct Figure {
-    who: u16,
-    feet: Feet,
-    at: Place,
-    area: (u16, u16),
-    speed: u16,
-    since: u32,
+pub struct Figure {
+    pub who: u16,
+    pub feet: Feet,
+    pub at: Place,
+    pub area: (u16, u16),
+    pub speed: u16,
+    pub since: u32,
     /// It sits in a car, a motor boat, the ferry or an aircraft: none sees it or gets hold of it.
-    unseen: bool,
+    pub unseen: bool,
     /// It sits in a car, a boat or an aircraft, or on a bicycle: it makes no steps.
-    rides: bool,
+    pub rides: bool,
 }
 
 /// A noise, and where one goes to look that hears it.
@@ -202,7 +202,7 @@ impl Horde {
     }
 
     #[unconfined]
-    fn figures(players: &[Player], rides: &Rides) -> Vec<Figure> {
+    pub fn figures(players: &[Player], rides: &Rides) -> Vec<Figure> {
         let mut out: Vec<Figure> = Vec::new();
         for p in players {
             if p.here && p.placed {
