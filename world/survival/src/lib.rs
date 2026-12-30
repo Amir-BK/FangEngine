@@ -14,6 +14,7 @@ pub mod collapse;
 pub mod craft;
 pub mod crash;
 pub mod door;
+pub mod fauna;
 pub mod fit;
 pub mod foe;
 pub mod framing;

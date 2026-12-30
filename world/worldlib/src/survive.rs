@@ -203,6 +203,7 @@ pub enum Blow {
     Fall,
     Blast,
     Crash, // the car they sat in stopped too fast
+    Animal,
 }
 
 #[derive(Clone, Copy)]
@@ -499,7 +500,7 @@ impl Survival {
             sights: Sights::new(),
             steady: Steady::new(),
             loot: Loot::new(seed),
-            wildlife: crate::wildlife::Wildlife::without_animals(),
+            wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             barring: None,
             slip: None,
@@ -873,7 +874,47 @@ impl Survival {
             let bar = bar && !self.fort_bar_key(world, &s.aim) && !self.raise_bar() && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
-            self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
+            let shot_at = self.events.iter().find(|e| e.kind == EventKind::Shot).map(|e| [e.x, e.y, e.z]).unwrap_or([self.player.x, self.player.y, self.player.z]);
+            let mut eco_zombies = Vec::new();
+            let mut eco_bodies = Vec::new();
+            let mut eco_fires = Vec::new();
+            if self.wildlife.is_on() {
+                for z in self.foes.list.iter() {
+                    if (z.x - self.player.x).abs() > 2400.0 || (z.y - self.player.y).abs() > 2400.0 {
+                        continue;
+                    }
+                    if z.alive() {
+                        eco_zombies.push(crate::wildlife::Threat { x: z.x, y: z.y, z: z.z, kind: z.kind });
+                    } else if eco_bodies.len() < 16 {
+                        eco_bodies.push([z.x, z.y, z.z]);
+                    }
+                }
+                for p in self.craft.props.iter() {
+                    if p.kind == survival::craft::PROP_CAMPFIRE && p.on {
+                        eco_fires.push(crate::wildlife::FireSpot { x: p.x, y: p.y, z: p.z });
+                    }
+                }
+            }
+            let eco_ctx = crate::wildlife::EcoContext {
+                hour: self.clock.hour,
+                rain: self.rain,
+                shot: shot,
+                shot_at: shot_at,
+                zombies: &eco_zombies,
+                zombie_bodies: &eco_bodies,
+                fires: &eco_fires,
+            };
+            let mut eco_events = crate::wildlife::EcoEvents::new();
+            self.wildlife.step_eco(world, &self.player, self.seed, dt, &eco_ctx, &mut self.loot, &mut eco_events);
+            for (at, radius) in eco_events.noises.iter() {
+                self.foes.noise(at[0], at[1], at[2], *radius);
+            }
+            for (at, dmg, bleed) in eco_events.player_hits.iter() {
+                self.hurt_player_by(Blow::Animal, *dmg, *at, *bleed);
+            }
+            if self.wildlife.is_on() && !self.wildlife.animals.is_empty() {
+                self.foes.notice_wildlife(&mut self.wildlife.animals, dt);
+            }
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
             self.course_step(&s, world);

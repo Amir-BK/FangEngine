@@ -209,9 +209,12 @@ pub mod provisions;
 pub mod wildlife;
 mod animal;
 mod beast;
+mod boar;
+mod crow;
 mod deer;
 mod fox;
 mod rabbit;
+mod wolf;
 pub mod swarm; // the dead as Airlift sees them, from the air
 pub mod strikes; // the poses of blows
 pub mod survive;

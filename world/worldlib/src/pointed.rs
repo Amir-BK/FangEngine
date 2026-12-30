@@ -26,12 +26,17 @@ pub fn pointed(game: &mut Game, eye: [f64; 3], dir: [f64; 3]) -> String {
         }
     }
     for a in s.wildlife.animals.iter() {
-        let (name, r) = match a.kind {
-            wildlife::DEER => ("a deer", 30.0),
-            wildlife::FOX => ("a fox", 15.0),
-            _ => ("a rabbit", 10.0),
+        let (base_name, r) = match a.kind {
+            wildlife::DEER => ("deer", 30.0),
+            wildlife::FOX => ("fox", 15.0),
+            wildlife::RABBIT => ("rabbit", 10.0),
+            wildlife::WOLF => ("wolf", 20.0),
+            wildlife::BOAR => ("wild boar", 22.0),
+            wildlife::CROW => ("crow", 10.0),
+            _ => ("animal", 12.0),
         };
-        let to = [a.x - eye[0], a.y - eye[1], a.z + r - eye[2]];
+        let name = if a.alive() { format!("a {}", base_name) } else { format!("a dead {}", base_name) };
+        let to = [a.x - eye[0], a.y - eye[1], a.z + a.altitude + r - eye[2]];
         let along = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
         let off = to[0] * to[0] + to[1] * to[1] + to[2] * to[2] - along * along;
         if along > 0.0 && along * level < far && off < r * r {
