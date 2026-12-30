@@ -185,6 +185,7 @@ impl Survival {
             spare: if d.gun { n.bag.count(d.ammo).min(999) as u16 } else { 0 },
             reload: n.hands.reload as f32,
             wait: n.hands.wait.max(n.hands.draw).max(0.0) as f32,
+            shot: n.hands.shot as f32,
             cone: cone as f32,
             has_gun: best_gun(n).is_some(),
             has_blade: best_blade(n) != weapon::FISTS,

@@ -246,8 +246,7 @@ The arena needs no window and no graphics card:
 The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house, and that after half an hour nobody
 came any more. Run them after every change to what NPCs do all day or to who comes, `soak` once with `MINUTES=60`.
 
-**In the game's rounds** ([modes.md](modes.md)) the circle starts 1.2 km wide. There a bot is told of the next circle (`Circle::next`) and sets out as soon as the way takes as long as there is time; without a gun it knows of those that lie open within 270 m;
-and it wanders 30 to 85 m at a time instead of across the circle. The arena has none of this, so its numbers stand.
+**In the game's rounds** ([modes.md](modes.md)) the circle starts 1.2 km wide. There a bot is told of the next circle (`Circle::next`, `View::zone`'s `next_outside` and `next_left`) and sets out with a caution-scaled lead time, spreads its target inside the next circle, upgrades weak guns nearby, and lands near scattered ground guns. In a round a hurt or outnumbered `Fighter` disengages to heal instead of fighting to the death, keeps combat inside the safe zone, and in Zombie Royale (`View::gunfire` > 1.5) prioritizes armed humans over distant zombies, kites small packs quietly, and evacuates houses after firing a loud shot indoors. The arena has none of this, so its numbers stand.
 
 **What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered. And a bot is not a person: what a level is worth against
 somebody at a keyboard has to be played.
@@ -323,7 +322,7 @@ An NPC does not know who drives it. `Npc::driver` is one of three (`survive_npcs
 | `Own(fn(&View, &mut Vec<f32>) -> Controls, Vec<f32>)` | a function, and the numbers it remembers between two steps | a small model inside the game |
 | `Outside` | whoever steps the game: reads `Npc::view` after a step and writes `Npc::controls` for the next | a model asked for all NPCs at once, training, a test, a person |
 
-**What it gets and gives.** `npcio::Row` writes a View as 382 numbers between -1 and 1 and `controls_from` reads `ANSWER` = 31 numbers as Controls: four values, six buttons (down over a half), and a choice of hand, goal and words (the largest of
+**What it gets and gives.** `npcio::Row` writes a View as 386 numbers between -1 and 1 and `controls_from` reads `ANSWER` = 31 numbers as Controls: four values, six buttons (down over a half), and a choice of hand, goal and words (the largest of
 each group). `Row::new(true)` gives the name of every column too. Bearings are a cosine and a sine; what is not there is 0. `VERSION` goes up when a column comes, goes or changes its meaning: keep it with the weights, and do not use weights of another.
 
 **The least that runs**, checked by `npccheck model` (`world/npccheck/src/model.rs`, with weights set by hand):
@@ -332,7 +331,7 @@ each group). `Row::new(true)` gives the name of every column too. Bearings are a
 fn own(v: &View, state: &mut Vec<f32>) -> Controls {
     let mut r = Row::new(false);
     r.view(v);
-    controls_from(&network(&r.values, state)) // yours: 382 numbers in, 31 out; `state` for a recurrent one, empty at first
+    controls_from(&network(&r.values, state)) // yours: 386 numbers in, 31 out; `state` for a recurrent one, empty at first
 }
 
 let id = survival.npc_spawn(&world, newcomer);
@@ -362,7 +361,7 @@ decide only where to go and leave the gun to the script: `Script::think(v)` firs
 bash tools/npc-arena.sh rows build/elite.f32 elite flying 200
 ```
 
-writes a row for every step of everybody in 200 fights: fight, NPC, 382 columns of the View, 31 of the answer (`f32`, little-endian; `elite.f32.txt` names them). In numpy: `np.fromfile("elite.f32", "<f4").reshape(-1, 415)`. After that it can play itself: `Survival::npcs_alone`
+writes a row for every step of everybody in 200 fights: fight, NPC, 386 columns of the View, 31 of the answer (`f32`, little-endian; `elite.f32.txt` names them). In numpy: `np.fromfile("elite.f32", "<f4").reshape(-1, 419)`. After that it can play itself: `Survival::npcs_alone`
 is one step of the arena without anything else (about 10 µs an NPC), `npcs_reset(seed)` begins anew, and `world/npccheck/src/arena.rs` shows how a fight is set up, who won and what it cost. Give its NPCs `Driver::Outside` there and put it through `duels` and `bands` beside the
 four levels: that says which level it is worth.
 
