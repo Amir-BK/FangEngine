@@ -24,11 +24,11 @@ use crate::strikes;
 use crate::survive::{Event, EventKind, BY_ANOTHER, SHUT_BY_ANOTHER};
 use crate::world::World;
 
-const SPINE0: usize = 1;
-const SPINE1: usize = 2;
-const SPINE2: usize = 3;
-const NECK: usize = 4;
-const HEAD: usize = 5;
+pub(crate) const SPINE0: usize = 1;
+pub(crate) const SPINE1: usize = 2;
+pub(crate) const SPINE2: usize = 3;
+pub(crate) const NECK: usize = 4;
+pub(crate) const HEAD: usize = 5;
 const SHOULDER_L: usize = 6;
 const ARM_L: [usize; 3] = [7, 8, 9];
 const SHOULDER_R: usize = 10;
@@ -84,7 +84,7 @@ fn about_x(a: f32) -> Quat {
 fn about_y(a: f32) -> Quat {
     Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), a)
 }
-fn about_z(a: f32) -> Quat {
+pub(crate) fn about_z(a: f32) -> Quat {
     Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), a)
 }
 
@@ -850,6 +850,7 @@ impl Character {
         let mut forward = [0.0f32; 2]; // how far a blow puts each foot forward
         let mut lifted = [0.0f32; 2];
         self.weigh(&mut p);
+        self.lean_pose(&mut p);
         self.blows(&mut p, &mut forward, &mut lifted);
         self.recoil(&mut p);
         self.flinch(&mut p);

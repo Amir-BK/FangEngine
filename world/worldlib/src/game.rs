@@ -2286,6 +2286,8 @@ impl Game {
             }
             self.prev_period = period_now;
             self.ch.limp = dead && self.ch.swimming;
+            let lean = if climbed || held || obstacle_vaulting || self.ch.airborne() || self.ch.swimming || self.ch.prone > 0.0 { 0.0 } else { gait.lean };
+            self.ch.lean_out(&self.world, lean, self.boom.yaw, dt, &mut self.obs_scratch);
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
             self.ch.float(&self.world, self.seconds, dt);

@@ -1,10 +1,12 @@
 // The gamepad: fang::pad on its own (dead zone, presses, look), and worldlib::padkeys through Game: walking, the bag, a car and the plane,
 // with a made-up pad and no device.
 
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_BRAKE, KEY_C, KEY_D, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
-use fang::pad::{dead_zone, Added, Pad, PadKeys, GAME, PAD_BACK, PAD_EAST, PAD_L3, PAD_NORTH, PAD_RB, PAD_SOUTH, PAD_START, PAD_UP, PAD_WEST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_BRAKE, KEY_C, KEY_D, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_I, KEY_LEFT, KEY_Q, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::pad::{dead_zone, Added, Pad, PadKeys, GAME, PAD_BACK, PAD_EAST, PAD_L3, PAD_LB, PAD_NORTH, PAD_RB, PAD_SOUTH, PAD_START, PAD_UP, PAD_WEST};
 use worldlib::game::Game;
 use worldlib::padkeys::Hands;
+use survival::mode::ROYALE;
+use survival::weapon;
 
 use crate::harness::{new_game, survival, survival_mut, Check, DT};
 
@@ -188,6 +190,67 @@ fn on_foot(c: &mut Check) {
     c.line(a == KEY_ESCAPE && b == 0 && d == KEY_RESTART && e == KEY_ESCAPE && f == 0, "pad: the menu's keys");
 }
 
+// In a round LB and RB lean while one aims (peek.rs); through a scope they magnify still.
+fn in_a_round(c: &mut Check) {
+    let mut g = Game::with_options(4, true, true, false);
+    g.mode = ROYALE;
+    g.sights_on = true;
+    g.enable_survival();
+    survival_mut(&mut g).director.on = false;
+    let mut h = Hands::new();
+    play(&mut g, &mut h, &Pad::idle());
+    crate::sights::arm(&mut g, weapon::RIFLE);
+    play(&mut g, &mut h, &Pad::idle());
+    let quiet = play(&mut g, &mut h, &held(PAD_RB)).wheel;
+    crate::sights::arm(&mut g, weapon::RIFLE);
+    let aiming = |b: u32| {
+        let mut p = held(b);
+        p.lt = 1.0;
+        p
+    };
+    for _n in 0..15 {
+        play(&mut g, &mut h, &aiming(0));
+    }
+    let mut a = Added { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0 };
+    let mut most = [0.0f32; 2];
+    for (k, b) in [PAD_LB, PAD_RB].iter().enumerate() {
+        for _n in 0..30 {
+            let now = play(&mut g, &mut h, &aiming(*b));
+            a.keys |= now.keys;
+            a.wheel += now.wheel;
+        }
+        most[k] = g.ch.peek.out;
+        for _n in 0..30 {
+            play(&mut g, &mut h, &aiming(0));
+        }
+    }
+    let shoulder = !survival(&g).sights.up && survival(&g).player.aiming;
+    let rests = play(&mut g, &mut h, &aiming(PAD_SOUTH)).keys;
+    c.line(shoulder, "pad: in a round the trigger held goes on aiming over the shoulder");
+    c.line(quiet == 1 && a.keys == KEY_Q | KEY_E && a.wheel == 0 && most == [-1.0, 1.0] && rests & KEY_E == 0 && g.ch.peek.out == 0.0, "pad: in a round LB and RB lean while one aims, and A rests; not aiming they change the weapon");
+    for _n in 0..20 {
+        play(&mut g, &mut h, &aiming(PAD_RB));
+    }
+    let mut late = 0;
+    for _n in 0..30 {
+        late += play(&mut g, &mut h, &held(PAD_RB)).wheel;
+    }
+    play(&mut g, &mut h, &Pad::idle());
+    c.line(late == 0 && survival(&g).weapon() == weapon::RIFLE, "pad: RB held on when the trigger is let go does not change the weapon");
+    for _n in 0..30 {
+        play(&mut g, &mut h, &Pad::idle());
+    }
+    play(&mut g, &mut h, &aiming(0));
+    play(&mut g, &mut h, &aiming(0));
+    for _n in 0..30 {
+        play(&mut g, &mut h, &Pad::idle());
+    }
+    let scoped = survival(&g).sights.scoped();
+    let zoom = survival(&g).sights.zoom;
+    let on = play(&mut g, &mut h, &held(PAD_RB));
+    c.line(scoped && on.wheel == 1 && on.keys == 0 && survival(&g).sights.zoom == zoom + 1, "pad: and through a scope RB magnifies still");
+}
+
 fn in_car(c: &mut Check) {
     let mut g = new_game();
     if g.cars.is_none() {
@@ -257,6 +320,7 @@ fn in_air(c: &mut Check, rotor: bool) {
 pub fn run(c: &mut Check) {
     plain(c);
     on_foot(c);
+    in_a_round(c);
     in_car(c);
     in_air(c, false);
     in_air(c, true);

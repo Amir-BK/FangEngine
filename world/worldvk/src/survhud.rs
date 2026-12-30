@@ -419,7 +419,8 @@ impl SurvHud {
             } else if e.kind == EventKind::Used && e.amount == item::MEDKIT as f64 {
                 self.say("Patched up. Much better");
             } else if e.kind == EventKind::NoRoom {
-                self.say("No room for that");
+                let pack = survival::bag::slot(e.amount as u8) == survival::bag::BACK;
+                self.say(if s.mode.round && pack && s.bag.has_pack() { "Your backpack is as large" } else { "No room for that" });
             } else if e.kind == EventKind::NoFit {
                 self.say(survival::fit::no_fit_words(e.amount as u8));
             } else if e.kind == EventKind::Lands && e.amount > 0.0 {

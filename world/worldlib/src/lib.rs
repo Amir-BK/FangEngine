@@ -155,6 +155,7 @@ pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod paving;
+pub mod peek; // leaning out to a side
 pub mod planar; // the planar test pair
 mod planardata;
 pub mod people; // the dressed figures of the richer look
@@ -234,6 +235,7 @@ pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_peek; // Q and E lean out to the sides
 pub mod survive_plough; // an aircraft goes on through what it strikes
 pub mod survive_blast;
 pub mod survive_blaze;

@@ -170,17 +170,22 @@ pub struct Hands {
     keys: PadKeys,
     flying: bool, // the plane's stick is where the pad put it
     b: f32,       // arms: how long B has been held on foot; negative: it has done its lying down
+    was: u32,     // the buttons that were down
+    taken: u32,   // of LB, RB and A: pressed while one aims where one can lean, so until it is let go it does not what walk() says
 }
 
 impl Hands {
     pub fn new() -> Hands {
-        Hands { keys: PadKeys::new(), flying: false, b: 0.0 }
+        Hands { keys: PadKeys::new(), flying: false, b: 0.0, was: 0, taken: 0 }
     }
 
     // The frame's keys, buttons, wheel and mouse motion of the pad, for what the player is doing now.
     pub fn step(&mut self, pad: &Pad, game: &Game, dt: f32) -> Added {
         let b = self.b;
         self.b = 0.0;
+        let pressed = pad.buttons & !self.was;
+        self.was = pad.buttons;
+        self.taken &= pad.buttons;
         // the look is mouse motion, and a pixel of that turns by mouse_sens
         let look = LOOK / game.mouse_sens.max(1e-5);
         if let Some(s) = &game.survival {
@@ -221,7 +226,21 @@ impl Hands {
             return self.keys.step(pad, 5, &car(), look, dt);
         }
         if let Some(s) = &game.survival {
-            let mut a = self.keys.step(pad, 6, &walk(), if s.player.aiming { look * LOOK_AIMING / LOOK } else { look }, dt);
+            let look = if s.player.aiming { look * LOOK_AIMING / LOOK } else { look };
+            // aiming, LB and RB lean out as Q and E do (through a scope they magnify), and A, which is E, rests. Not a table of its own: a
+            // change of tables lets go of every button, the trigger that aims too
+            if s.leans_by_e() {
+                self.taken |= pressed & if s.sights.scoped() { PAD_SOUTH } else { PAD_LB | PAD_RB | PAD_SOUTH };
+            }
+            let mut rest = *pad;
+            rest.buttons &= !self.taken;
+            let mut a = self.keys.step(&rest, 6, &walk(), look, dt);
+            if self.taken & PAD_LB != 0 {
+                a.keys |= KEY_Q;
+            }
+            if self.taken & PAD_RB != 0 {
+                a.keys |= KEY_E;
+            }
             if s.arms {
                 self.lie(&mut a, b, dt);
             }
