@@ -501,7 +501,8 @@ pub fn speck(look: u8, paint: u8, rich: bool) -> SkinMesh {
         b.plate(88.6, y0, y1, 17.5, nose - 1.5, 1.0, Color::rgb(255, 246, 208));
         b.m.mat = MAT_TAILLAMP;
         if !boxed {
-            b.plate(-88.6, y0, y1, tail - 9.0, tail - 1.5, -1.0, Color::rgb(150, 18, 22));
+            let (z0, z1) = tail_lamps_at(&s);
+            b.plate(-88.6, y0, y1, z0, z1, -1.0, tail_red());
         }
         b.m.mat = MAT_PLAIN;
     }
@@ -1173,7 +1174,8 @@ fn number_plate(b: &mut Build, x: f32, z: f32, seed: u32, far: bool) {
 // One layer of a bumper, from z0 to z1, with a top when it is the upper one.
 fn bumper(b: &mut Build, dir: f32, z0: f32, z1: f32, mat: u8, col: Color, top: bool) {
     b.m.mat = mat;
-    let ring: [(f32, f32); 6] = [(79.0, -43.0), (86.5, -40.5), (89.4, -33.0), (89.4, 33.0), (86.5, 40.5), (79.0, 43.0)];
+    // (outside the body's own corner, which is at 88, 38.4)
+    let ring: [(f32, f32); 6] = [(79.0, -44.0), (88.2, -40.8), (89.4, -34.0), (89.4, 34.0), (88.2, 40.8), (79.0, 44.0)];
     for i in 0..5 {
         let a = ring[i];
         let d = ring[i + 1];
@@ -1202,10 +1204,85 @@ fn headlamp(b: &mut Build, y: f32, z: f32, r: f32, c: &Paint, glass: Color, far:
     }
 }
 
+// A piece that lies `by` off the tail and goes round its corner: from `y` (out from the middle) on the tail to the corner, and on along the
+// flank to `x`. It takes the body's own sections and its crease, or the body would come through it.
+fn round_corner(b: &mut Build, s: &Shape, side: f32, y: f32, x: f32, z0: f32, z1: f32, by: f32, col: Color) {
+    let tail = section(s, -88.0);
+    let mut zs = vec![z0];
+    if tail.zm > z0 + 0.2 && tail.zm < z1 - 0.2 {
+        zs.push(tail.zm);
+    }
+    zs.push(z1);
+    let mut xs: Vec<f32> = Vec::new();
+    for at in [-88.0f32, -85.0, -82.0] {
+        if at < x - 0.1 {
+            xs.push(at);
+        }
+    }
+    xs.push(x);
+    for k in 1..zs.len() {
+        let (low, high) = (zs[k - 1], zs[k]);
+        let on = |i: usize, z: f32| {
+            let mut q = proud(&section(s, xs[i]), side, z, by);
+            if i == 0 {
+                q[0] -= by;
+            }
+            q
+        };
+        b.quad(p(-88.0 - by, side * y, low), on(0, low), on(0, high), p(-88.0 - by, side * y, high), p(-1.0, 0.0, 0.0), col);
+        for i in 1..xs.len() {
+            b.quad(on(i - 1, low), on(i, low), on(i, high), on(i - 1, high), p(0.0, side, 0.0), col);
+        }
+    }
+}
+
+// How high the tail lamps are, under the shoulder of the body: from, to.
+fn tail_lamps_at(s: &Shape) -> (f32, f32) {
+    let z1 = belt(s, -88.0) - 4.0;
+    (z1 - 7.2, z1)
+}
+
+fn indicator() -> Color {
+    Color::rgb(220, 124, 33)
+}
+
+fn tail_red() -> Color {
+    Color::rgb(172, 24, 24)
+}
+
+// A tail lamp in one dark frame, from the middle outwards: the white reversing lamp, the red one, and the indicator round the corner.
+fn tail_lamp(b: &mut Build, s: &Shape, side: f32, c: &Paint, far: bool) {
+    let (z0, z1) = tail_lamps_at(s);
+    let span = |y0: f32, y1: f32| ((side * y0).min(side * y1), (side * y0).max(side * y1));
+    b.m.mat = MAT_PLAIN;
+    round_corner(b, s, side, 22.6, -81.4, z0 - 0.8, z1 + 0.8, 0.3, c.trim);
+    let red = span(if far { 23.4 } else { 27.3 }, 34.6);
+    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    b.plate(-88.6, red.0, red.1, z0, z1, -1.0, tail_red());
+    b.m.mat = MAT_ENAMEL;
+    round_corner(b, s, side, 35.2, -82.2, z0, z1, 0.6, indicator());
+    if !far {
+        let white = span(23.4, 26.7);
+        b.plate(-88.6, white.0, white.1, z0, z1, -1.0, Color::rgb(214, 214, 206));
+    }
+}
+
+// The upright tail lamps at the corners of a box body whose back is at x0: they stand over the chassis, which would hide them lower down.
+fn box_lamps(b: &mut Build, x0: f32, c: &Paint) {
+    for side in [-1.0f32, 1.0] {
+        let y = side * 40.6;
+        b.m.mat = MAT_PLAIN;
+        b.plate(x0 - 0.7, y - 2.6, y + 2.6, 28.4, 43.0, -1.0, c.trim);
+        b.m.mat = MAT_TAILLAMP + MAT_LIT;
+        b.plate(x0 - 1.0, y - 1.9, y + 1.9, 29.1, 37.2, -1.0, tail_red());
+        b.m.mat = MAT_ENAMEL;
+        b.plate(x0 - 1.0, y - 1.9, y + 1.9, 37.8, 42.3, -1.0, indicator());
+    }
+}
+
 // Lamps, grille, bumpers and plates.
 fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cracked: f32) {
     let nose = belt(s, 88.0);
-    let tail = belt(s, -88.0);
     let tough = body == BODY_PICKUP || body == BODY_VAN || body == BODY_SUV || body == BODY_TRUCK || body == BODY_AMBULANCE;
     // Chrome caps on the passenger cars, painted steel on the working fleet.
     let black = tough || body == BODY_POLICE || body == BODY_SPORTS;
@@ -1253,43 +1330,34 @@ fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cra
             b.plate(88.7, y - 6.6, y + 6.6, gz - h, gz, 1.0, glass);
         }
         b.m.mat = MAT_ENAMEL;
-        b.plate(88.5, side * 35.4 - 1.45, side * 35.4 + 1.45, 18.4, 22.1, 1.0, Color::rgb(220, 124, 33));
+        b.plate(88.5, side * 35.4 - 1.45, side * 35.4 + 1.45, 18.4, 22.1, 1.0, indicator());
         if !tough && body != BODY_SPORTS {
             b.m.mat = MAT_PLAIN;
             b.cube(88.1, 90.0, side * 19.0 - 1.45, side * 19.0 + 1.45, 9.6, 18.9, c.trim);
         }
     }
-    // the tail lamps, round the corner onto the flank (box-rear vehicles draw their own higher on the rear box)
-    let red = Color::rgb(150, 18, 22);
-    let tz0 = tail - 9.0;
-    let tz1 = tail - 1.5;
-    if body != BODY_TRUCK && body != BODY_AMBULANCE {
+    // the tail lamps (a box body has its own, on the box)
+    let (tz0, tz1) = tail_lamps_at(s);
+    if !s.box_rear {
         for side in [-1.0f32, 1.0] {
-            let y0 = side * 24.0;
-            let y1 = side * 39.0;
-            b.m.mat = MAT_PLAIN;
-            b.plate(-88.3, y0.min(y1) - 1.2, y0.max(y1) + 0.8, tz0 - 1.2, tz1 + 1.2, -1.0, c.trim);
-            on_flank(b, s, side, -88.0, -81.5, tz0 - 1.0, tz1 + 1.0, 0.8, c.trim);
-            b.m.mat = MAT_TAILLAMP + MAT_LIT;
-            b.plate(-88.6, y0.min(y1), y0.max(y1), tz0, tz1, -1.0, red);
-            on_flank_over(b, s, side, -88.0, -83.0, tz0, tz1, 0.8, red);
-            if !far {
-                b.m.mat = MAT_ENAMEL;
-                let r0 = side * 24.5;
-                let r1 = side * 28.0;
-                b.plate(-88.9, r0.min(r1), r0.max(r1), tz0 + 0.8, tz1 - 3.0, -1.0, Color::rgb(226, 228, 230));
-            }
+            tail_lamp(b, s, side, c, far);
         }
     }
     if !far {
         // an exhaust pipe and, over the rear plate, a handle strip
         b.m.mat = MAT_PLAIN;
         b.cube(-89.5, -83.0, -27.0, -21.0, 8.0, 10.5, c.dark);
-        b.m.mat = MAT_ENAMEL;
-        b.plate(-88.6, -12.0, 12.0, tz1 - 0.6, tz1 + 0.6, -1.0, c.chrome);
+        if !s.box_rear {
+            b.m.mat = MAT_ENAMEL;
+            b.plate(-88.6, -12.0, 12.0, tz1 + 0.6, tz1 + 1.8, -1.0, c.chrome);
+        }
     }
     number_plate(b, 89.75, 10.2, seed, far);
-    number_plate(b, -88.7, tz0 - 1.0, seed, far);
+    if s.box_rear {
+        number_plate(b, -89.7, 17.0, seed, far); // on the step
+    } else {
+        number_plate(b, -88.7, tz0 - 0.6, seed, far);
+    }
 }
 
 // A pair of stand-alone rotating beacons on a common rail.
@@ -1421,11 +1489,10 @@ fn cargo_box(b: &mut Build, c: &Paint, far: bool) {
             sz += 6.0;
         }
     }
-    // Rear tail lamps
+    box_lamps(b, x0, c);
     b.m.mat = MAT_TAILLAMP + MAT_LIT;
     for side in [-1.0f32, 1.0] {
         let ly = side * 34.0;
-        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(160, 20, 24));
         // Upper red markers
         b.plate(x0 - 0.5, ly - 3.5, ly + 3.5, z1 - 4.5, z1 - 1.5, -1.0, Color::rgb(200, 30, 30));
     }
@@ -1489,12 +1556,8 @@ fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
     if !far {
         b.plate(x0 - 0.5, -0.5, 0.5, z0 + 1.0, z1 - 1.0, -1.0, c.dark);
     }
-    // Rear tail lamps & top emergency beacons
-    b.m.mat = MAT_TAILLAMP + MAT_LIT;
-    for side in [-1.0f32, 1.0] {
-        let ly = side * 34.0;
-        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(165, 20, 24));
-    }
+    box_lamps(b, x0, c);
+    // the beacons at the top
     b.m.mat = MAT_CARPAINT + MAT_LIT;
     for side in [-1.0f32, 1.0] {
         let ly = side * 32.0;

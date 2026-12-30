@@ -192,6 +192,48 @@ vec3 lk_ground(vec3 c, vec2 p, float pixel) {
     return mix(c, c * vec3(1.14, 1.02, 0.66), green * 0.45 * (0.6 * b + 0.4 * a));
 }
 
+// Schlick Fresnel approximation.
+float lk_fresnel(float cos_t, float f0) {
+    float m = clamp(1.0 - cos_t, 0.0, 1.0);
+    float m2 = m * m;
+    return f0 + (1.0 - f0) * (m2 * m2 * m);
+}
+
+// Compact energy-conserving GGX direct specular (returns scalar BRDF * NdotL).
+float lk_ggx(vec3 n, vec3 v, vec3 l, float rough, float f0) {
+    float nl = max(dot(n, l), 0.0);
+    float nv = max(dot(n, v), 1.0e-4);
+    if (nl <= 0.0) {
+        return 0.0;
+    }
+    vec3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.0);
+    float vh = max(dot(v, h), 0.0);
+    float r = clamp(rough, 0.045, 1.0);
+    float a = r * r;
+    float a2 = a * a;
+    float denom = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * denom * denom + 1.0e-5);
+    float k = (r + 1.0);
+    k = (k * k) * 0.125;
+    float G = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+    float F = lk_fresnel(vh, f0);
+    return (D * G * F) / max(4.0 * nv, 1.0e-4);
+}
+
+// Roughness-aware analytical sky/ground or indoor room reflection (linear HDR).
+vec3 lk_env_rough(vec3 view, vec3 n, vec3 l, vec3 around, float rough, bool indoor) {
+    vec3 r = reflect(view, n);
+    if (indoor) {
+        return around * (0.55 + 0.35 * smoothstep(-0.5, 0.35, r.y) + 0.10 * abs(r.x));
+    }
+    vec3 sky_dir = vec3(r.x, max(r.y, 0.01), r.z);
+    vec3 sky = lk_sky(sky_dir, l);
+    vec3 ground = vec3(0.11, 0.105, 0.09) * (lk_sun(l) * (max(l.y, 0.0) * 0.32) + lk_ambient(vec3(0.0, 1.0, 0.0)));
+    vec3 sharp = mix(ground, sky, smoothstep(-0.22, 0.08, r.y));
+    return mix(sharp, around, smoothstep(0.08, 0.85, rough));
+}
+
 // Exposure, a filmic curve and back to sRGB.
 vec3 lk_finish(vec3 c) {
 #ifndef LK_TIME
@@ -215,6 +257,13 @@ vec3 lk_water_albedo(float t) {
 
 // The bed at the water's edge and under the shallows: wet sand with a few darker stones (linear). The wet ground beside the water is
 // drawn in this colour too, so that no line shows where one stops and the other starts.
+// The colour of water far off, `shore` units inside its shore, and by day with the bright rim of an island's water (`rim`). far.frag and water.frag
+// both take it from here: where the chunks end one goes over into the other, across the middle of a lake too, and any difference is a line there.
+vec3 lk_water_far(float shore, bool rim, vec3 l) {
+    vec3 c = lk_water_albedo(0.3 + 0.7 * smoothstep(0.8, 6.0, shore));
+    return rim ? mix(c, vec3(0.18, 0.62, 0.60) * 0.82, (1.0 - smoothstep(0.2, 5.5, shore)) * smoothstep(0.02, 0.25, l.y)) : c;
+}
+
 vec3 lk_water_bed(vec2 p, float pixel) {
     float a = lk_noise(p + 3.0, 1.0);
     float b = mix(0.5, lk_noise(p + 7.0, 16.0), clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0));

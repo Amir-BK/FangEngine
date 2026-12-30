@@ -711,11 +711,11 @@ impl Gpu {
             },
         };
         if look {
-            self.create_look()?;
             self.create_post()?;
+            self.create_look()?;
         }
         self.create_clouds()?;
-        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit, pipeline_cache: self.pipeline_cache });
+        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: if self.post.on { self.post.scene_pass } else { self.render_pass }, layout: self.layout, samples: self.samples, push_limit: self.push_limit, pipeline_cache: self.pipeline_cache });
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -1632,7 +1632,8 @@ impl Gpu {
         self.depth_view = dv;
         if self.cloud.on {
             let (w, h) = self.cloud.low_size(sw, sh);
-            let (li, lm, lv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
+            let low_fmt = if self.post.hdr { FORMAT_R16G16B16A16_SFLOAT } else { FORMAT_R8G8B8A8_UNORM };
+            let (li, lm, lv) = self.create_image_sized(low_fmt, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
             self.cloud.low_image = li;
             self.cloud.low_mem = lm;
             self.cloud.low_view = lv;
@@ -1710,7 +1711,7 @@ impl Gpu {
     fn create_render_pass(&mut self) -> Result<(), String> {
         let s = self.samples;
         if self.cloud.on {
-            self.cloud.create_low_pass(self.device)?;
+            self.cloud.create_low_pass(self.device, self.post.hdr)?;
             self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s, false)?;
             return Ok(());
         }
@@ -3800,7 +3801,7 @@ impl Gpu {
         ];
         self.marks.mark(self.cmd, marks::PREPARE);
         // with the look on the scene goes into a pass of its own, which the post passes read (post.rs)
-        let (scene_pass, scene_target) = self.post_begin(camera.near, camera.far, tan_x, tan_y);
+        let (scene_pass, scene_target) = self.post_begin(camera, l, tan_x, tan_y);
         let rp = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             p_next: null(),
@@ -4622,7 +4623,7 @@ impl Gpu {
     // (the depth row already reversed), `offset` (renderer units) where a mesh's offset would be. Nothing is drawn (false) if the
     // sphere of `radius` round `offset` is outside the view. Call inside a frame, with the opaque scenery.
     pub fn draw_instances(&mut self, drawer: usize, buffer: usize, first: u32, count: u32, vertices: u32, offset: Vec3, radius: f32) -> bool {
-        if !self.in_frame || count == 0 || vertices == 0 {
+        if !self.in_frame || count == 0 || vertices == 0 || (self.post.hdr && !self.post.on) {
             return false;
         }
         let pipe = self.compute.drawer_pipeline(drawer);

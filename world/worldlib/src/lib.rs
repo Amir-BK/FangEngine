@@ -12,6 +12,7 @@ mod church_looks;
 pub mod churchyard; // and the graves beside it
 pub mod samples; // one building of every kind, for the tools
 pub mod beds;
+pub mod brush; // the wild bushes, and what flattens them
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;

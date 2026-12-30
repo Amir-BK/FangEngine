@@ -7,7 +7,7 @@
 use fang::color::Color;
 use fang::host::Input;
 use fangvk::gpu::Gpu;
-use worldlib::game::{speed_kmh, Game, HudText};
+use worldlib::game::{shadow, speed_kmh, Game, HudText};
 use worldlib::onslaught;
 use worldlib::skydive;
 
@@ -97,12 +97,7 @@ impl Screen {
             self.items.clear();
             game.hud_items(gpu.width(), gpu.height(), scale, gpu.stats.triangles as i32, &mut self.items);
             top_left(game, gpu.width(), scale, &mut self.items);
-            for it in self.items.iter() {
-                // its values and notices are tinted; here they are white, but for the red ones
-                let c = it.color;
-                let plain = if c.r > 128 && c.g >= 128 { WHITE } else { c };
-                gpu.hud_text(it.x, it.y, it.scale, plain, &it.text);
-            }
+            print(gpu, &self.items);
         }
         self.clean(gpu, game);
     }
@@ -284,6 +279,24 @@ pub fn top_left(game: &Game, width: i32, scale: i32, items: &mut Vec<HudText>) {
         for i in 0..lines.len() {
             items.push(HudText { x: 8 * scale, y: (88 + 10 * i as i32) * scale, scale: scale, color: WHITE, text: lines[i].clone() });
         }
+    }
+}
+
+// The debug text in the letters of all the rest, which have a rim of their own instead of its shadows. Its values and notices are tinted; here
+// they are white, but for the red ones. They are narrower than the letters it was laid out for, so along a row each moves up to the one before.
+pub fn print(gpu: &mut Gpu, items: &[HudText]) {
+    let under = shadow();
+    let (mut row, mut laid, mut x) = (i32::MIN, 0, 0); // the row, and where the last text ends in it: as laid out, and as drawn
+    for it in items.iter() {
+        let c = it.color;
+        if (c.r, c.g, c.b) == (under.r, under.g, under.b) {
+            continue;
+        }
+        x = if it.y == row && it.x >= laid { x + it.x - laid } else { it.x };
+        row = it.y;
+        gpu.hud_words(x, it.y, it.scale, if c.r > 128 && c.g >= 128 { WHITE } else { c }, 1.0, &it.text);
+        laid = it.x + gpu.hud_label_width(it.scale, &it.text);
+        x += gpu.hud_words_width(it.scale, &it.text);
     }
 }
 

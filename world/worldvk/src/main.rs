@@ -2384,8 +2384,12 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
             screen::top_left(game, fw, scale, &mut rates.items);
         }
     }
-    for it in rates.items.iter() {
-        gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+    if look {
+        screen::print(gpu, &rates.items);
+    } else {
+        for it in rates.items.iter() {
+            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+        }
     }
     if !hidden && look && menu.is_none() {
         screen.clean(gpu, game); // over the numbers: a window hides them, not they a window

@@ -197,7 +197,7 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     clear_spot(ctx, hn, obs, keep, x, y, ox, oy).map(|h| (x, y, h))
 }
 
-// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
+// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one; a car flattens it (brush.rs).
 fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool, wood: &mut Grove) {
     let (x, y, h) = match bush_spot(ctx, hn, obs, keep, gx, gy, ox, oy, forest) {
         Some(s) => s,
@@ -247,7 +247,7 @@ pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[O
     b.mat = MAT_PLAIN;
 }
 
-// The undergrowth of a wood, in thickets with open floor between them, and here and there a fallen trunk. Nothing collides with either.
+// The undergrowth of a wood, in thickets with open floor between them, and here and there a fallen trunk. Nothing collides with either; a car flattens the plants (brush.rs).
 pub fn add_undergrowth(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], cx: i32, cy: i32, wood: &mut Grove) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;

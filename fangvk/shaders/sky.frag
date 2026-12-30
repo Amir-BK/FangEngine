@@ -26,7 +26,7 @@ void main() {
     ray = normalize(ray);
 #ifdef LOOK
     vec3 sky = lk_sky_full(ray, pc.light.xyz, vec3(pc.top.w, pc.up.w, pc.horizon.w));
-    out_color = vec4(lk_finish(sky), 1.0 - smoothstep(2.5, 8.0, sky.g)); // alpha below 1 glows (post_bright.frag): the sun's disc
+    out_color = vec4(sky, 0.0); // linear HDR; alpha 0 skips ambient occlusion / contact shadow / SSGI
     return;
 #endif
     float t = clamp(ray.y / 0.55, 0.0, 1.0);

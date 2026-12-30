@@ -213,6 +213,9 @@ void main() {
     float near = 1.0 - smoothstep(40.0, 200.0, dist);
     float farness = max(smoothstep(50.0, 170.0, dist), 1.0 - smoothstep(0.02, 0.09, -view.y)); // (nothing is seen through it at a glance)
     farness = mix(farness, smoothstep(50.0, 170.0, dist), falling);
+    if (lk.join.y > 0.0) { // all of it where the chunks end, however short the view is: beyond is far.frag's water
+        farness = max(farness, smoothstep(0.5 * lk.join.y, lk.join.y, length(v_rel.xz)));
+    }
     float rough_a = mix(0.5, lk_noise(p, 1.0), clamp(1.6 - 3.2 * pixel, 0.0, 1.0));
     float rough_b = mix(0.5, lk_noise(p + 5.0, 8.0), clamp(1.6 - 25.6 * pixel, 0.0, 1.0));
     float s = shore + near * (26.0 * (rough_a - 0.5) + 9.0 * (rough_b - 0.5)); // the shore distance, made uneven
@@ -374,11 +377,9 @@ void main() {
     // far off over deep water nothing is seen through it, and the bed behind it may not be loaded yet: it is its own colour, not what is there
     float alone = fresh ? 0.0 : smoothstep(45.0, 75.0, dist) * smoothstep(500.0, 1200.0, below / max(down, 0.02));
     vec3 keep = through * (1.0 - foam) * (1.0 - alone);
-    vec3 keep_shown = pow(max(keep, vec3(0.0)), vec3(1.0 / 2.2)); // the picture is not linear light
-    vec3 wet_shown = pow(wetted, vec3(1.0 / 2.2));
     float wet_dry = 1.0 - smoothstep(0.0, 0.2, there);
 #ifdef THROUGH
-    out_color = vec4(mix(wet_shown, keep_shown * wet_shown, there), 1.0);
+    out_color = vec4(mix(wetted, keep * wetted, there), 1.0);
 #else
     vec3 sh_n = normalize(mix(vec3(0.0, 1.0, 0.0), face_n, falling));
     vec3 sh_pos = pos + face_n * (0.14 * falling);
@@ -416,10 +417,7 @@ void main() {
         vec3 tint = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, below));
         own = tint * falls * (1.0 - lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)))) * (1.0 - farness);
     }
-    vec3 deep_col = lk_water_albedo(0.3 + 0.7 * smoothstep(80.0, 600.0, shore));
-    if (!fresh && shore < 450.0) {
-        deep_col = mix(deep_col, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(450.0, 20.0, shore) * smoothstep(0.02, 0.25, l.y));
-    }
+    vec3 deep_col = lk_water_far(0.01 * shore, true, l);
     float crest_mod = 1.0;
     if (falling < 0.5 && lost < 0.99) {
         crest_mod = exp(0.14 * lk_wave_crest(p, runs ? 0.25 * t : t) * (1.0 - lost));
@@ -437,15 +435,13 @@ void main() {
     lit = mix(lit, white, foam);
     float fs = pc.offset_fog_start.w;
     float fe = pc.cam_fog_end.w;
-    vec3 want = lk_finish(lk_haze(lit, v_rel, l, fs, fe));
-    vec3 had = lk_finish(lk_haze(seen, v_rel, l, fs, fe));
-    vec3 add = max(want - had * keep_shown * wet_shown, vec3(0.0));
+    vec3 want = lk_haze(lit, v_rel, l, fs, fe);
+    vec3 had = lk_haze(seen, v_rel, l, fs, fe);
+    vec3 add = max(want - had * keep * wetted, vec3(0.0));
     // a shine of the sky on sand that is just wet
     float c = max(dot(-view, up), 0.0);
-    vec3 sheen = lk_finish(lk_sky(vec3(view.x, abs(view.y), view.z), l)) * (wet * wet * (0.05 + 0.35 * pow(1.0 - c, 4.0))) * wet_dry;
+    vec3 sheen = lk_sky(vec3(view.x, abs(view.y), view.z), l) * (wet * wet * (0.05 + 0.35 * pow(1.0 - c, 4.0))) * wet_dry;
     add = add * there + sheen * (1.0 - there);
-    // the sun's glitter glows (post_bright.frag)
-    float shine = 0.7 * smoothstep(1.6, 5.0, glint.g * (1.0 - foam)) * there;
-    out_color = vec4(add, 1.0 - shine);
+    out_color = vec4(add, there * 0.85); // attenuates bed ambient_share cleanly in linear HDR
 #endif
 }

@@ -9,6 +9,8 @@ layout(push_constant) uniform Post {
     vec4 cam;
     vec4 size;
     vec4 v; // of the frame: width, height; z: how sharp, 0 to 1
+    vec4 tone;
+    vec4 sun_view;
 } pc;
 
 layout(location = 0) out vec4 out_color;

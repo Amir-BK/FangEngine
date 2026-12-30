@@ -109,21 +109,22 @@ void flame() {
     if (a + glow_a <= 0.003) {
         discard;
     }
-    // incandescent blackbody palette: crimson -> vivid orange -> amber -> gold -> tight white-hot core
+    // incandescent blackbody palette in linear HDR: naturally blooms past tonemapper threshold
     vec3 col = mix(vec3(0.68, 0.07, 0.01), vec3(0.96, 0.24, 0.02), smoothstep(0.0, 0.35, heat));
     col = mix(col, vec3(1.00, 0.54, 0.06), smoothstep(0.35, 0.68, heat));
     col = mix(col, vec3(1.00, 0.82, 0.28), smoothstep(0.68, 0.88, heat));
     col = mix(col, vec3(1.00, 0.96, 0.78), smoothstep(0.88, 1.00, heat));
-    vec3 haze_col = lk_finish(v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3)));
+    col = lk_linear(col) * mix(1.3, 4.8, heat * heat);
+    vec3 haze_col = v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3));
     col = mix(haze_col, col, v_haze_by);
-    vec3 halo_col = mix(haze_col, vec3(0.95, 0.26, 0.03), v_haze_by);
+    vec3 halo_col = mix(haze_col, lk_linear(vec3(0.95, 0.26, 0.03)) * 1.4, v_haze_by);
     vec3 emit = col * a + halo_col * glow_a;
-    // hot white-gold cores cover more (blooming strongly with BURNS and preventing green-channel washout on overlap); cool crimson edges stay translucent with no dark fringe
+    // hot white-gold cores cover more; cool crimson edges stay translucent with no dark fringe
     float cover = a * mix(0.42, 0.82, smoothstep(0.15, 0.85, heat));
-    out_color = vec4(min(emit, vec3(1.0)), clamp(cover, 0.0, 1.0));
+    out_color = vec4(emit, clamp(cover, 0.0, 1.0));
 }
 
-// A soft camera-facing radial explosion flash: hot white core fading smoothly into a warm energetic halo.
+// A soft camera-facing radial explosion flash: hot white core fading smoothly into a warm energetic halo (linear HDR).
 void flash() {
     float r2 = dot(v_uv, v_uv);
     if (r2 >= 1.0) {
@@ -137,8 +138,8 @@ void flash() {
     if (a <= 0.003) {
         discard;
     }
-    vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.96), clamp(core * 1.4, 0.0, 1.0));
-    col = mix(lk_finish(v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3))), col, v_haze_by);
+    vec3 col = lk_linear(mix(v_color.rgb, vec3(1.0, 0.98, 0.96), clamp(core * 1.4, 0.0, 1.0))) * (2.0 + 4.5 * core);
+    col = mix(v_haze_add / max(vec3(1.0) - v_haze_by, vec3(1.0e-3)), col, v_haze_by);
     out_color = vec4(col * a, a * mix(0.30, 0.72, core));
 }
 
@@ -195,6 +196,5 @@ void main() {
         vec3 glow_col = mix(v_haze_add, vec3(1.0, 0.68, 0.18), smoothstep(0.55, 1.0, hot) * 0.55);
         col += glow_col * hot * (0.55 + 0.45 * dens);
     }
-    col = min(col, vec3(1.0));
     out_color = vec4(col * a, a);
 }

@@ -67,6 +67,7 @@ pub struct Chunk {
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
     pub beds: Vec<crate::beds::Bed>, // and what grows in it: fields, vegetables, flowers (beds.rs); a detailed chunk only
     pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
+    pub trod: Vec<(f64, f64)>, // the low shrubs of its ground cover that are flat (brush.rs), by their places in it
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
     pub signs: Vec<crate::signfall::Stood>, // its road signs, to be knocked over whole; a detailed chunk only
     pub screens: Vec<Screen>, // what the cameras keep before (screens.rs); a detailed chunk only
@@ -81,7 +82,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), beds: Vec::new(), grove: Grove::empty(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), ways: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), sock: None, keep: Vec::new(), beds: Vec::new(), grove: Grove::empty(), trod: Vec::new(), lamps: Vec::new(), signs: Vec::new(), screens: Vec::new(), felled: Vec::new(), repaint: false, fleeted: false, seeds: None }
     }
 }
 

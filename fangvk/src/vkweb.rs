@@ -229,6 +229,7 @@ fn format_features(format: u32) -> u32 {
     match format {
         FORMAT_R8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
         FORMAT_R8G8B8A8_UNORM | FORMAT_B8G8R8A8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_BLIT_SRC_BIT | FORMAT_FEATURE_BLIT_DST_BIT,
+        FORMAT_R16G16B16A16_SFLOAT => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
         // (no R16_UNORM: where WebGPU has it at all, it cannot be filtered)
         FORMAT_R32_SFLOAT => moved | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | if c[0] != 0 { linear } else { 0 },
         // (linear: a shadow map's comparisons are filtered)

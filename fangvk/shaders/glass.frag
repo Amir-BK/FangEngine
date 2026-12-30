@@ -46,13 +46,16 @@ void main() {
 
     // Detect room-facing side of an open-house window so we reflect the room interior instead of the outdoor sky.
     vec3 room_lit = lk_room(gn);
+    vec3 room_spec = vec3(0.0);
     float in_room = 0.0;
 #ifdef LK_TIME
     if (!is_car) {
         vec3 rl;
-        float hit = rl_light(pos + gn * 0.05, gn, 0.25, rl);
+        vec3 rs;
+        float hit = rl_light(pos + gn * 0.05, gn, view, 0.25, 0.08, 0.04, rl, rs);
         if (hit > 0.0) {
             room_lit = rl;
+            room_spec = rs;
             in_room = hit;
         }
     }
@@ -95,7 +98,7 @@ void main() {
     sun = nt_sun(sun, cshade, inside_face > 0.5);
 #endif
     vec3 around = mix(lk_ambient(n), room_lit, inside_face);
-    vec3 dust_lit = tint_col * (lk_sun(l) * (max(dot(n, l), 0.0) * sun) + around);
+    vec3 dust_lit = tint_col * (lk_sun(l) * (max(dot(n, l), 0.0) * sun) + around) + room_spec * inside_face;
 #ifdef LK_TIME
     if (inside_face > 0.5) {
         if (day.car.w > 0.0 && day.car_dir.w <= 0.0) {
@@ -121,10 +124,8 @@ void main() {
 
     vec3 glint_lin = vec3(0.0);
     if (sun > 0.0 && inside_face < 0.5) {
-        vec3 h = normalize(l - view);
-        float gloss = is_car ? 260.0 : mix(240.0, 95.0, grime);
-        float spec = is_car ? 1.65 : mix(1.75, 0.65, grime);
-        glint_lin += lk_sun(l) * (spec * sun * pow(max(dot(n, h), 0.0), gloss));
+        float rough = is_car ? 0.065 : mix(0.075, 0.22, grime);
+        glint_lin += lk_sun(l) * (sun * lk_ggx(n, -view, l, rough, 0.05) * 1.4);
     }
 #ifdef LK_TIME
     if (inside_face < 0.5) {
@@ -133,8 +134,7 @@ void main() {
     }
 #endif
 
-    vec3 no_glint = lk_finish(lk_haze(surf_lin, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w));
-    vec3 with_glint = lk_finish(lk_haze(surf_lin + glint_lin, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w));
-    vec3 glint_add = max(with_glint - no_glint, vec3(0.0));
-    out_color = vec4(no_glint * alpha + glint_add, alpha);
+    float hshare = lk_haze_share(length(v_rel), pc.offset_fog_start.w, pc.cam_fog_end.w);
+    vec3 surf_hazed = lk_haze(surf_lin, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w);
+    out_color = vec4(surf_hazed * alpha + glint_lin * (1.0 - hshare), alpha);
 }

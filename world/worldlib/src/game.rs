@@ -2634,6 +2634,7 @@ impl Game {
             if let Some(c) = self.cars.as_mut() {
                 // what it ran into has been seen to; and the car learns what is crafted, for its next step
                 c.struck.clear();
+                c.met.clear();
                 c.dies.clear();
                 c.hurt = 0.0;
                 c.harm_driven(s.foes.car_cost);
@@ -3032,7 +3033,7 @@ fn push_big(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, color: Color, te
     out.push(HudText { x: x, y: y, scale: scale, color: color, text: text.to_string() });
 }
 
-fn shadow() -> Color {
+pub fn shadow() -> Color {
     Color::rgb(30, 40, 60)
 }
 

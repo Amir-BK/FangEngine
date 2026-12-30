@@ -500,7 +500,7 @@ void main() {
         if (ray.y >= 0.0) {
 #ifdef LOOK
             vec3 raw = lk_sky_full(ray, light, at);
-            out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+            out_color = vec4(raw, 0.0);
 #else
             out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -539,7 +539,7 @@ void main() {
     if (!hit) {
 #ifdef LOOK
         vec3 raw = lk_sky_full(ray, light, at);
-        out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+        out_color = vec4(raw, 0.0);
 #else
         out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
 #endif
@@ -723,10 +723,7 @@ void main() {
     if (wet > 0.0) {
         // the chunks' water (look.glsl), with every ripple too small to see
         vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 w_albedo = lk_water_albedo(0.3 + 0.7 * lake.y);
-        if (far.v[16].x > 0.0 && -lake.z < 5.5) {
-            w_albedo = mix(w_albedo, vec3(0.18, 0.62, 0.60) * 0.82, smoothstep(5.5, 0.2, -lake.z) * smoothstep(0.02, 0.25, light.y));
-        }
+        vec3 w_albedo = lk_water_far(-lake.z, far.v[16].x > 0.0, light);
         vec3 w_lit = lk_water_light(w_albedo, up, ray, light, sh * clouds, w, 1.0);
         if (far.v[16].x > 0.0 && -lake.z > 0.05 && -lake.z < 1.8) {
             float rib = smoothstep(0.28, 0.72, lk_noise(w.xz, 0.25)) * exp(-max(-lake.z - 0.1, 0.0) / 0.75) * (1.0 - smoothstep(800.0, 2200.0, t));
@@ -735,13 +732,13 @@ void main() {
         }
         lcol = mix(lcol, w_lit, wet);
     }
-    col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
+    col = lk_haze(lcol, p - o, light, v6.w, v7.w);
     float edge_l = length((p - o).xz);
     if (edge_l > 0.9 * radius) {
-        vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+        vec3 sky = lk_sky_full(ray, light, at);
         col = mix(col, sky, smoothstep(0.9 * radius, radius, edge_l));
     }
-    out_color = vec4(col, 1.0);
+    out_color = vec4(col, 0.0);
     return;
 #endif
     lit *= mix(v8.y, 1.0, sh);

@@ -216,7 +216,7 @@ impl RoomLight {
                     if q.room != me || self.lights >= LIGHTS || q.part <= 0.01 {
                         continue;
                     }
-                    let (sky, sunny) = if q.from == NOWHERE { (q.part, -1.0) } else { (q.part * self.level[q.from][0], q.part * self.level[q.from][1]) };
+                    let (sky, sunny) = if q.from == NOWHERE { (q.part, -1.0 - q.sun) } else { (q.part * self.level[q.from][0], q.part * self.level[q.from][1]) };
                     if q.from != NOWHERE && sky + sunny < 0.004 {
                         continue;
                     }

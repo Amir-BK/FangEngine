@@ -641,15 +641,13 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
         g_soft = false;
     }
 #ifdef LOOK
-    // the light so far belongs to the share 1 - through: encoded as a colour of its own and weighed again below
+    // linear HDR: keep radiance proportional to transmittance (1 - through)
     vec3 shown = col / max(1.0 - through, 1.0e-3);
     vec3 near_shown = near_sum.rgb / max(1.0 - near_sum.a, 1.0e-3);
 #ifdef LK_TIME
     shown = wx_misted(shown, ray, t_in, light);
     near_shown = wx_misted(near_shown, ray, t_in, light);
 #endif
-    shown = lk_finish(shown);
-    near_shown = lk_finish(near_shown);
 #endif
     // the last little bit of transparency goes (the march stopped there)
     through = max(through - OPAQUE, 0.0) / (1.0 - OPAQUE);
@@ -716,9 +714,10 @@ float sheet_seen(float eye_y) {
 // One sheet as the clouds are: rgb its light, weighed, a what it lets through.
 vec4 sheet_shown(vec3 lit, float cover) {
 #ifdef LOOK
-    lit = lk_finish(lit);
-#endif
+    return vec4(lit * cover, 1.0 - cover);
+#else
     return vec4(min(lit, vec3(1.0)) * cover, 1.0 - cover);
+#endif
 }
 
 // How much clearer than a usual fair day it is, 0 to 1 (no heaps at all).
@@ -763,7 +762,11 @@ vec4 ice(vec3 eye, vec3 ray, float t) {
     float fine = 1.0 - smoothstep(9000.0, 26000.0, t);
     float n = 0.50 * strands + 0.32 * mix(0.5, threads, 0.4 + 0.6 * fine) + 0.18 * mix(0.5, hairs, fine);
     float body = smoothstep(0.44, 0.86, n) * smoothstep(0.46, 0.72, broad.z + 0.12 * strands);
+#ifdef LOOK
+    float cover = body * 0.28 * (1.0 - 0.7 * few()) * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+#else
     float cover = body * 0.60 * (1.0 - 0.7 * few()) * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+#endif
     return sheet_shown(sheet_light(ray, 1.0, 0.34), cover * sheet_seen(eye.y));
 }
 
@@ -878,7 +881,11 @@ float ground_shade(vec3 p) {
 // lies behind the clouds. To be blended colour = out.rgb + behind * (1 - out.a).
 vec4 composite(vec4 far_sum, vec4 near_sum, float near_share, float shade) {
     vec4 sum = mix(far_sum, near_sum, near_share);
+#ifdef LOOK
+    return vec4(sum.rgb, 1.0 - sum.a * (1.0 - shade));
+#else
     return vec4(min(sum.rgb, vec3(1.0)), 1.0 - sum.a * (1.0 - shade));
+#endif
 }
 
 // The unit ray through a point of the frame in normalised device coordinates.
@@ -1011,7 +1018,7 @@ void main() {
     if (beams.x + beams.y > 0.0) {
         // the air lies in front of the clouds and of the scene alike
         float keep = 1.0 - beams.y - 0.5 * beams.x;
-        out_color.rgb = out_color.rgb * keep + lk_finish(lk_sun(c.v[5].xyz)) * beams.x * 0.8;
+        out_color.rgb = out_color.rgb * keep + lk_sun(c.v[5].xyz) * beams.x * 0.22;
         out_color.a = 1.0 - (1.0 - out_color.a) * keep;
     }
 #endif

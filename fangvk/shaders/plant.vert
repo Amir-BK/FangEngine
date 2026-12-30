@@ -102,9 +102,13 @@ void main() {
     vec2 push = vec2(0.0);
 #ifdef LK_TIME
     if (mat == 18) {
-        vec4 tr = textureLod(u_trample, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0);
-        crush = tr.b;
-        push = tr.rg * 2.0 - 1.0;
+        vec2 t_rel = world.xz - pc.cam_fog_end.xz;
+        float t_mask = 1.0 - smoothstep(6.2, 7.6, max(abs(t_rel.x), abs(t_rel.y)));
+        if (t_mask > 0.0) {
+            vec4 tr = textureLod(u_trample, fract((world.xz + lk.origin.xy) * (1.0 / 16.0)), 0.0);
+            crush = tr.b * t_mask;
+            push = tr.rg * 2.0 - 1.0;
+        }
     }
 #endif
     float wind_keep = 1.0 - 0.78 * crush;
