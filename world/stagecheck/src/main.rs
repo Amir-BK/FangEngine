@@ -653,6 +653,35 @@ fn harm(t: &mut Tally) {
     }
 }
 
+// An aircraft that comes down on its skids goes up there and then: not when its middle is in the ground. What is left lies on its belly.
+fn crash(t: &mut Tally) {
+    let mut g = start_in("island dead-signal km 10\norigin airfield\nweather clear\nlength 8\npath down 0 0 up 12, 20 0 up 6, 40 0 up 0.5, 60 0 up -6\nvehicle heli helicopter at 0 0 up 12\nat 0 heli drive down speed 40\nat 1 heli crash\nshot 0 to 8 at 20 -30 up 2 look 20 0\n", true);
+    let step = Input::idle(0.02);
+    let (mut struck, mut low, mut end) = (1.0e9f64, 1.0e9f64, 0.0f64);
+    let mut before = 1.0e9f64;
+    for f in 0..(60 + 8 * 50) {
+        g.update(&step);
+        g.update_horde(&step);
+        if f < 60 {
+            continue;
+        }
+        let (hits, at) = match &g.stage {
+            Some(s) => (s.struck.len(), s.convoy.rolling.iter().find(|v| v.kind == worldlib::fleetair::HELICOPTER).map(|v| [v.x, v.y, v.z])),
+            None => (0, None),
+        };
+        if let Some(p) = at {
+            let over = (p[2] - g.world.footing(p[0], p[1])) / 33.33;
+            if hits > 0 && struck > 1.0e8 {
+                struck = before.min(over);
+            }
+            before = over;
+            low = low.min(over);
+            end = over;
+        }
+    }
+    t.line(struck < 3.0 && struck > 0.8 && low > 0.2 && end < struck - 0.3, &format!("a helicopter goes up when its skids touch: its middle {:.2} m up, then {:.2} m, never under {:.2} m", struck, end, low));
+}
+
 fn main() {
     if std::env::args().nth(1).map_or(false, |a| a == "--things") {
         things();
@@ -674,6 +703,7 @@ fn main() {
     more(&mut t);
     letters(&mut t);
     harm(&mut t);
+    crash(&mut t);
     if t.failures > 0 {
         println!("{} FAILED", t.failures);
         std::process::exit(1);

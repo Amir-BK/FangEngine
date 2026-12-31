@@ -1,10 +1,9 @@
-# Copy this folder's files beside clips/ (made by ../trailer.sh, ../onslaught-take.mjs and tools/film.sh with the scenes here), music/ and voice/ (not in the repository).
 # Cuts the film "FangEngine: gameplay prototypes" from clips/ to the beat of music/M1_21.wav (128 BPM), with captions, voices and the games' own sound.
 #   python cut.py [draft]     writes film.mp4 (draft: small and fast) and film.png, a sheet
 import os,subprocess,sys,json
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image,ImageDraw,ImageFont,ImageFilter
-HERE=os.path.dirname(os.path.abspath(__file__)); os.chdir(HERE)
+HERE=os.path.dirname(os.path.abspath(__file__)); os.chdir(HERE); os.makedirs("cut",exist_ok=True)
 DRAFT="draft" in sys.argv; W,H=1920,1080; FPS=50; BEAT=60/128; T0=0.452
 # (clip, from second, beats, caption, small line, where, options)   where: bl bottom left, tl top left, bc middle below, "" none
 exec(open("list.py",encoding="utf8").read())
@@ -50,7 +49,7 @@ def one(j):
     if big:
         p=caption(i,big,small,where,o); args+=["-loop","1","-r",str(FPS),"-i",p]; t0=o.get("late",0.0)
         ease=f"if(lt(t,{t0}),-W,-W*pow(max(0,1-(t-({t0}))/0.16),3))" if where[1]=="l" else "0"
-        v+=f"[v];[1:v]format=rgba,fade=t=in:st={max(0,t0)}:d={0.08 if t0>=0 else 0.001}:alpha=1,fade=t=out:st={max(t0+0.2,dur-0.10) if o.get('out') else 99}:d=0.1:alpha=1[c];[v][c]overlay=x='{ease}':y=0:eval=frame"
+        v+=f"[v];[1:v]format=rgba,fade=t=in:st={max(0,t0)}:d={0.08 if t0>=0 else 0.001}:alpha=1,fade=t=out:st={o['until'] if o.get('until') else max(t0+0.2,dur-0.10) if o.get('out') else 99}:d=0.1:alpha=1[c];[v][c]overlay=x='{ease}':y=0:eval=frame"
     subprocess.run(args+["-filter_complex",v,"-frames:v",str(n),"-an","-c:v","libx264","-preset","ultrafast" if DRAFT else "fast","-crf","18" if DRAFT else "12","-pix_fmt","yuv420p","-r",str(FPS),out],check=True)
     a=f"cut/{i:02d}.wav"; g=o.get("vol",1.0)
     if os.path.exists(f"clips/{clip}.wav") and g>0:

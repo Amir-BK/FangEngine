@@ -141,6 +141,8 @@ struct Glide {
     day: u32,
 }
 
+const BELLY: f64 = 0.3; // a wreck's middle over the ground, in what it is on its wheels or skids: those have given way
+
 struct Roller {
     at: [f64; 3], // an aircraft's centre of gravity, a car's middle on the ground
     angle: f64,
@@ -158,6 +160,7 @@ struct Roller {
     rests: f64, // and how the nose is then
     high: bool, // it begins in the air
     crashes: bool, // what it touches stops it for good
+    drops: Option<f64>, // it has crashed: how fast what is left of it comes down, until it lies on its belly
     wake: Vec<[f64; 4]>, // a boat's, the oldest first: x, y, the age and the speed there
 }
 
@@ -1287,6 +1290,12 @@ impl Stage {
     fn runs_into(&mut self, s: &mut Survival, world: &mut World, v: usize, dt: f64) {
         let kind = self.scene.vehicles[v].kind;
         let r = &mut self.rollers[v];
+        if let (Some(fast), true) = (r.drops, dt > 0.0) {
+            let lies = ground(world, r.at[0], r.at[1]) + BELLY * r.gear;
+            let fast = fast + 9.81 * M * dt;
+            r.at[2] = (r.at[2] - fast * dt).max(lies.min(r.at[2]));
+            r.drops = if r.at[2] > lies { Some(fast) } else { None };
+        }
         if dt <= 0.0 || r.speed <= 0.0 || !has_round(world, r.at[0], r.at[1]) {
             return;
         }
@@ -1354,10 +1363,13 @@ impl Stage {
             let (c, n) = (js_cos(r.angle), js_sin(r.angle));
             let points = if kind == PLANE { [(5.0, 0.0), (0.0, 0.0), (1.0, 6.0), (1.0, -6.0)] } else { [(3.0, 0.0), (0.0, 0.0), (0.5, 1.5), (0.5, -1.5)] };
             world.obstacles_near(r.at[0], r.at[1], 500.0, &mut near);
+            // in the air its skids or wheels come down first: they hang under its middle, and lower where it leans
+            let low = r.at[2] - r.gear * (js_cos(r.pitch) * js_cos(r.roll)).max(0.0) - (js_sin(r.pitch).abs() * 1.5 + js_sin(r.roll).abs()) * M;
+            let down = r.high && low < ground(world, r.at[0], r.at[1]);
             for (ahead, side) in points.iter() {
                 let (x, y) = (r.at[0] + (c * ahead - n * side) * M, r.at[1] + (n * ahead + c * side) * M);
                 let z = r.at[2] + js_sin(r.pitch) * ahead * M;
-                let struck = z < ground(world, x, y) || near.iter().any(|o| {
+                let struck = down || z < ground(world, x, y) || near.iter().any(|o| {
                     let (dx, dy) = (x - o.x, y - o.y);
                     let (a, b) = (dx * o.ux + dy * o.uy, dy * o.ux - dx * o.uy);
                     let within = if o.is_box() { a.abs() < o.hu && b.abs() < o.hv } else { a * a + b * b < o.hu * o.hu };
@@ -1376,6 +1388,7 @@ impl Stage {
                     r.speed = 0.0;
                     r.high = false;
                     r.crashes = false;
+                    r.drops = Some(0.0);
                     break;
                 }
             }
@@ -1672,7 +1685,7 @@ impl Game {
                 rests = stood.pitch;
                 at[2] += gear;
             }
-            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high, crashes: false, wake: Vec::new() });
+            st.rollers.push(Roller { at: at, angle: angle, pitch: if high { 0.0 } else { rests }, roll: 0.0, steer: 0.0, engine: if high { 1.0 } else { 0.0 }, speed: 0.0, slows: false, path: None, s: 0.0, want: 0.0, through: false, gear: gear, rests: rests, high: high, crashes: false, drops: None, wake: Vec::new() });
         }
         if let Some(p) = st.scene.player {
             let at = st.put(&mut self.world, p.at);
