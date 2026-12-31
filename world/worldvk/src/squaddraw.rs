@@ -512,6 +512,8 @@ fn brief(gpu: &mut Gpu, q: &Squad, u: f32, text: i32) {
     let (x, mut y) = (place.x, place.y);
     gpu.hud_panel(x, y, place.w, place.h, PLATE, 0.86);
     let pad = (28.0 * u) as i32;
+    // (a low picture: words a step smaller, or they run over the buttons)
+    let text = if 175 * text + pad > q.brief_button(0).y - y { (text - 1).max(1) } else { text };
     y += pad;
     gpu.hud_words(x + pad, y, ink::big(text), WHITE, 1.0, "Dead signal");
     y += 24 * text;
