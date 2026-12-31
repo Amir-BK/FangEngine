@@ -1,0 +1,30 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "ray.glsl"
+// The glow round bright things: b.x 0 halves picture a.y into a.z, 1 lays a.y over a.z on the way back up, 2 lets the eye get used to the light.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (pc.b.x == 2) {
+        if (px != ivec2(0)) return;
+        ivec2 n = imageSize(u_img[pc.a.y]);
+        float s = 0.0, w = 0.0;
+        for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) {
+            vec2 c = (vec2(x, y) + 0.5) / vec2(n) * 2.0 - 1.0;
+            float k = exp(-1.5 * dot(c, c));
+            s += k * clamp(log2(max(lum(imageLoad(u_img[pc.a.y], ivec2(x, y)).rgb), 1e-5)), -9.0, 6.0); w += k;
+        }
+        float want = exp2(s / w), old = imageLoad(u_img[EYE], ivec2(0)).x;
+        imageStore(u_img[EYE], ivec2(0), vec4(f.p_eye.w > 0.5 && old > 0.0 ? old * pow(want / old, 0.05) : want));
+        return;
+    }
+    ivec2 n = imageSize(u_img[pc.a.z]);
+    if (any(greaterThanEqual(px, n))) return;
+    vec2 uv = (vec2(px) + 0.5) / vec2(n), t = 1.0 / vec2(textureSize(u_smp[pc.a.y], 0));
+    #define T(i, j) textureLod(u_smp[pc.a.y], uv + t * vec2(i, j), 0.0).rgb
+    vec3 c;
+    if (pc.b.x == 0) c = T(0, 0) * 0.25 + (T(-1, -1) + T(1, -1) + T(-1, 1) + T(1, 1)) * 0.125 + (T(-2, 0) + T(2, 0) + T(0, 2) + T(0, -2)) * 0.0625;
+    else c = mix(imageLoad(u_img[pc.a.z], px).rgb, (T(0, 0) * 4.0 + 2.0 * (T(-1, 0) + T(1, 0) + T(0, -1) + T(0, 1)) + T(-1, -1) + T(1, -1) + T(-1, 1) + T(1, 1)) / 16.0, 0.6);
+    imageStore(u_img[pc.a.z], px, vec4(c, 1.0));
+}

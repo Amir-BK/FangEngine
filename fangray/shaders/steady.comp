@@ -1,0 +1,93 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "ray.glsl"
+// Light gathered over the frames: where this place was in the frame before, its light so far is taken along.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+vec4 g_place, g_norm;
+ivec2 g_top;
+
+// the light so far at a point of the last picture, from those of the four pixels round it that show the same surface
+bool gather(vec2 uv, int was, vec3 want, out vec4 d, out vec4 s, out vec4 m) {
+    vec2 q = uv * vec2(g_top + 1) - 0.5;
+    ivec2 i = ivec2(floor(q));
+    vec2 u = q - vec2(i);
+    d = vec4(0.0); s = vec4(0.0); m = vec4(0.0);
+    float sum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 c = ivec2(k & 1, k >> 1), p = i + c;
+        if (any(lessThan(p, ivec2(0))) || any(greaterThan(p, g_top))) continue;
+        vec4 pl = imageLoad(u_img[PLACE + was], p), n = imageLoad(u_img[NORM + was], p);
+        if (abs(dot(pl.xyz - g_place.xyz, g_norm.xyz)) > 0.006 * g_place.w + 0.002 || dot(n.xyz, g_norm.xyz) < 0.75 || abs(n.w - g_norm.w) > 0.25) continue;
+        float w = (c.x == 1 ? u.x : 1.0 - u.x) * (c.y == 1 ? u.y : 1.0 - u.y) + 1e-4;
+        d += w * imageLoad(u_img[H_DIFF + was], p);
+        s += w * imageLoad(u_img[H_SPEC + was], p);
+        m += w * imageLoad(u_img[H_MOM + was], p);
+        sum += w;
+    }
+    if (sum < 0.02) return false;
+    d /= sum; s /= sum; m /= sum;
+    return true;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    g_top = ivec2(f.right.w, f.up.w) - 1;
+    if (any(greaterThan(px, g_top))) return;
+    int now = pc.a.x, was = 1 - now;
+    vec4 dn = imageLoad(u_img[DIFF], px), sn = imageLoad(u_img[SPEC], px);
+    g_place = imageLoad(u_img[PLACE + now], px);
+    g_norm = imageLoad(u_img[NORM + now], px);
+    vec4 dh, sh, m, d2, s2, m2;
+    float ld = lum(dn.rgb), ls = lum(sn.rgb);
+    vec4 mn = vec4(ld, ld * ld, ls, ls * ls);
+    bool some = f.p_eye.w > 0.5 && g_place.w < 9e4;
+    vec3 b = before(g_place.xyz);
+    bool old = some && b.z > 0.0 && gather(b.xy, was, g_place.xyz, dh, sh, m);
+    float nd = 0.0, ns = 0.0;
+    if (old) {
+        nd = dh.a;
+        ns = sh.a;
+        float still = f.jitter.z;
+        // a mirror's picture moves as if it hung behind the surface, as far as the thing mirrored is away
+        if (g_norm.w < 0.35 && still < 1.0) {
+            vec3 v = normalize(g_place.xyz - f.eye.xyz);
+            vec3 bv = before(g_place.xyz + v * sn.a * (1.0 - g_norm.w * 1.5));
+            if (bv.z > 0.0 && gather(bv.xy, was, g_place.xyz, d2, s2, m2)) { sh = s2; m.zw = m2.zw; ns = s2.a; }
+            else ns = min(ns, 4.0);
+            ns = min(ns, mix(12.0, 40.0, smoothstep(0.05, 0.35, g_norm.w)));
+        }
+    }
+    float most = f.jitter.z > 0.5 ? 256.0 : 40.0;
+    nd = min(nd + 1.0, most);
+    ns = min(ns + 1.0, most);
+    vec3 d = old ? mix(dh.rgb, dn.rgb, 1.0 / nd) : dn.rgb;
+    vec3 s = old ? mix(sh.rgb, sn.rgb, 1.0 / ns) : sn.rgb;
+    m = old ? vec4(mix(m.xy, mn.xy, max(1.0 / nd, 0.04)), mix(m.zw, mn.zw, max(1.0 / ns, 0.04))) : mn;
+    imageStore(u_img[H_DIFF + now], px, vec4(d, nd));
+    imageStore(u_img[H_SPEC + now], px, vec4(s, ns));
+    imageStore(u_img[H_MOM + now], px, m);
+    // the dust's light, by the place half way
+    vec4 a = imageLoad(u_img[AIR], px);
+    vec3 ba = before(f.eye.xyz + (g_place.xyz - f.eye.xyz) * min(0.5, 6.0 / g_place.w));
+    if (f.p_eye.w > 0.5 && ba.z > 0.0 && all(greaterThan(ba.xy, vec2(0.0))) && all(lessThan(ba.xy, vec2(1.0)))) {
+        vec4 h = textureLod(u_smp[H_AIR + was], ba.xy, 0.0);
+        a.rgb = mix(h.rgb, a.rgb, 0.04);
+    }
+    imageStore(u_img[H_AIR + now], px, a);
+    // how much the light still trembles here, for the smoothing
+    vec2 var = max(m.yw - m.xz * m.xz, 0.0);
+    if (nd < 6.0 || ns < 6.0) {
+        vec4 q = vec4(0.0);
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+            ivec2 p = clamp(px + ivec2(x, y), ivec2(0), g_top);
+            float l1 = lum(imageLoad(u_img[DIFF], p).rgb), l2 = lum(imageLoad(u_img[SPEC], p).rgb);
+            q += vec4(l1, l1 * l1, l2, l2 * l2) / 25.0;
+        }
+        vec2 v2 = max(q.yw - q.xz * q.xz, 0.0);
+        if (nd < 6.0) var.x = max(var.x, v2.x);
+        if (ns < 6.0) var.y = max(var.y, v2.y);
+    }
+    imageStore(u_img[F_DIFF], px, vec4(d, var.x / nd));
+    imageStore(u_img[F_SPEC], px, vec4(s, var.y / ns));
+}
