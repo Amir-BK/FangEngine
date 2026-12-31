@@ -261,6 +261,7 @@ pub struct Character {
     pub hair: HairSim, // procedural hair, brim, drawstrings, eyelids, brows
     pub vault: crate::vault::VaultState, // jumping, obstacle/window vaulting, landing compression
     cloth: ClothSim,   // XPBD vertex cloth simulation (long coat hem)
+    pub mien: people::Mien, // a scene's turn of the head and face (stage.rs)
     wind: [f32; 2],    // world wind (east, south) m/s for secondary motion
     hair_dt: f32,      // accumulated dt since last pose() step for hair/blink
     hair_time: f32,    // monotonic clock for smooth wind/turbulence/brow sway
@@ -287,7 +288,24 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), peek: Peek::none(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), vault: crate::vault::VaultState::new(), cloth: ClothSim::empty(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), peek: Peek::none(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), next: None, held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands: bikepose::Hands::Open, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, hair: HairSim::new(0x5a7e19), vault: crate::vault::VaultState::new(), cloth: ClothSim::empty(), mien: people::Mien::none(), wind: [1.2, 0.5], hair_dt: 0.0, hair_time: 0.0, pose_cache: PoseCache::empty() }
+    }
+
+    // A scene's turn of the head and face (people.rs). The mesh is made again when the face changes; the cloth goes on as it is.
+    pub fn set_mien(&mut self, mien: people::Mien) {
+        if mien == self.mien {
+            return;
+        }
+        let face = !mien.same_face(&self.mien);
+        self.mien = mien;
+        if face && self.dressed.is_some() {
+            let mut m = people::survivor_as(&self.skel, &self.outfit, &self.mien);
+            if self.hands != bikepose::Hands::Open {
+                bikepose::close_soft(&self.skel, &mut m, self.hands);
+            }
+            self.dressed = Some(m);
+        }
+        self.pose_cache.valid = false;
     }
 
     pub fn set_wind(&mut self, wx: f32, wy: f32) {
@@ -300,7 +318,7 @@ impl Character {
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
-        self.dressed = if on { Some(people::survivor_with(&self.skel, &self.outfit)) } else { None };
+        self.dressed = if on { Some(people::survivor_as(&self.skel, &self.outfit, &self.mien)) } else { None };
         if self.hands != bikepose::Hands::Open {
             if let Some(m) = self.dressed.as_mut() {
                 bikepose::close_soft(&self.skel, m, self.hands);
@@ -352,7 +370,7 @@ impl Character {
             o.pack = people::PACK_NONE;
         }
         if dressed {
-            let mut m = people::survivor_with(&self.skel, &o);
+            let mut m = people::survivor_as(&self.skel, &o, &self.mien);
             if self.hands != bikepose::Hands::Open {
                 bikepose::close_soft(&self.skel, &mut m, self.hands);
             }
@@ -1286,6 +1304,9 @@ impl Character {
             if self.hang > 0.0 {
                 self.hang_pose(&mut p);
             }
+            if self.mien.turn != 0.0 {
+                crate::rig::look_round(&self.skel, &mut p, self.mien.turn * 0.3, self.mien.turn * 0.7);
+            }
             self.skel.world(&p, &mut self.mats);
         } else if self.arms.on || self.crouch > 0.0 || self.hang > 0.0 || self.airborne() || self.vaulting() || self.vault.land_t > 0.0 {
             let mut p = self.sidestep(&self.anim.pose); // the clip's pose unchanged when the legs are straight
@@ -1401,6 +1422,7 @@ impl Character {
             exert: if self.speed > 230.0 { 1.0 } else { 0.0 },
             time: self.hair_time,
             look_yaw: if self.arms.on { self.arms.head } else { 0.0 },
+            shut: 0.3 * self.mien.smile as f32 / people::SMILES as f32,
         };
         self.hair.step_and_apply(&self.skel, &mut self.mats, &inp);
         if self.cloth.is_active() {

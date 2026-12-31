@@ -121,6 +121,15 @@ the island, the people, the zombies, the vehicles, the weapons and the fire; wha
 | ![A zombie has hold of the player before a police station](docs/play-survival.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
 | **Survival**, Arcade or Hardcore: search houses by day, hold out by night, with a grid inventory, ballistics, building, and strangers who may be friends. Also **online**, on one shared server. | **Flight, Sandbox and Test Map**: every vehicle, item and tool of destruction laid out to be tried, and a console to call up the rest. |
 
+They have to run evenly, not only fast, so [`tools/bench.sh`](tools/bench.sh) lets each play by itself and looks at every frame. At 2560x1440 on an RTX 5080, without vertical sync, 15 seconds each:
+
+| | Usual frame | Slowest of a hundred | Usual step from one frame to the next |
+|---|---|---|---|
+| Battle Royale | 9.5 ms (105 a second) | 14.9 ms | 0.8 ms |
+| Airlift | 9.0 ms (111 a second) | 18.5 ms | 1.4 ms |
+| Squad | 10.4 ms (96 a second) | 13.5 ms | 1.3 ms |
+| Onslaught, 4 minutes in | 13.7 ms (73 a second) | 17.3 ms | 0.8 ms |
+
 Smaller ones, from bricks to a 3D space shooter, are [further up](#small-programs-on-the-engine); how the modes are told apart in the code is in [docs/design/modes.md](docs/design/modes.md).
 
 ## The game

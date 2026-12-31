@@ -1081,7 +1081,7 @@ impl Character {
             }
         }
         let calm = m.calm;
-        if calm > 0.001 {
+        if calm > 0.001 && !self.mien.held {
             // from one leg to the other, and back
             let shift = sin(m.time * TWO_PI / 7.3) + 0.35 * sin(m.time * TWO_PI / 3.1);
             let side = shift.max(-1.0).min(1.0) * calm;

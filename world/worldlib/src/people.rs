@@ -562,9 +562,37 @@ pub fn material(region: u8) -> u8 {
     }
 }
 
+// What a scene (stage.rs) puts on somebody's face and neck, beside what the game does: all nought otherwise.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Mien {
+    pub turn: f32,             // the head turned from where the body faces, radians, left positive; a little of it is the chest's
+    pub held: bool,            // and no idle looking about
+    pub smile: u8,             // 0 to SMILES: the mouth's corners up, a brow raised, the lids a little narrowed
+    pub eyes: i8,              // the eyes to the side, -EYES to EYES, to the left positive
+    pub tint: Option<[u8; 3]>, // the top in a colour of its own
+}
+
+pub const SMILES: u8 = 12;
+pub const EYES: i8 = 6;
+
+impl Mien {
+    pub fn none() -> Mien {
+        Mien { turn: 0.0, held: false, smile: 0, eyes: 0, tint: None }
+    }
+
+    // Whether it takes another mesh.
+    pub fn same_face(&self, o: &Mien) -> bool {
+        self.smile == o.smile && self.eyes == o.eyes && self.tint == o.tint
+    }
+}
+
 // Who the player and the strangers are: the planar man or woman, in an outfit.
 pub fn survivor_with(skel: &Skeleton, outfit: &Outfit) -> SoftMesh {
-    planar::survivor(skel, centimetre(skel), &outfit.clamped())
+    planar::survivor(skel, centimetre(skel), &outfit.clamped(), &Mien::none())
+}
+
+pub fn survivor_as(skel: &Skeleton, outfit: &Outfit, mien: &Mien) -> SoftMesh {
+    planar::survivor(skel, centimetre(skel), &outfit.clamped(), mien)
 }
 
 // What a zombie wears because of who it was: nothing special, or the clothes of a service.

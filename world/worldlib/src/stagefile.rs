@@ -13,6 +13,7 @@ use crate::carbody;
 use crate::carmodel::{self, PAINTS};
 use crate::fleet::{self, BIKE, BOAT, CAR};
 use crate::fleetair::{HELICOPTER, PLANE};
+use crate::people::Outfit;
 
 pub const MOST_PEOPLE: usize = 24;
 pub const MOST_VEHICLES: usize = 32;
@@ -87,6 +88,8 @@ pub struct PersonLine {
     pub with: Vec<ItemId>, // other weapons it carries
     pub tough: bool, // nothing hurts it
     pub side: u32, // 0: none
+    pub wear: Vec<(String, String)>, // parts of its outfit (the console's `outfit`), in place of those of its bag,
+    pub tint: Option<[u8; 3]>,       // and its top in a colour of its own
 }
 
 #[derive(Clone)]
@@ -137,6 +140,8 @@ pub enum Order {
     Leave,
     Say(u8), // npcio::WARN ...
     Die,
+    Glance(Option<Spot>, f64, f64), // the head turns to a place (None: ahead) and stops so many degrees short, which the eyes make up; in seconds
+    Smile(f64, f64),                // 0 to 1, in seconds
     Drive(usize, f64, bool), // a path, km/h, through its end
     Stop,
     Crash, // an aircraft: what it touches from now on ends its flight
@@ -567,6 +572,15 @@ fn order_of(who: Who, w: &mut Words, n: &Names) -> Read<Order> {
             }
         }
         "die" => Ok(Order::Die),
+        "glance" => {
+            let at = if w.takes("ahead") { None } else { Some(n.spot(w)?) };
+            let eyes = if w.takes("eyes") { w.num("degrees", -25.0, 25.0)? } else { 0.0 };
+            Ok(Order::Glance(at, eyes, if w.takes("over") { w.num("seconds", 0.0, LONGEST)? } else { 0.5 }))
+        }
+        "smile" => {
+            let k = w.num("0 to 1", 0.0, 1.0)?;
+            Ok(Order::Smile(k, if w.takes("over") { w.num("seconds", 0.0, LONGEST)? } else { 0.4 }))
+        }
         _ => wanted("an order for a person (walk, run, sprint, sneak, hold, face, aim, fire, strike, reload, draw, fight, live, board, leave, jump, say, die)", Some(word)),
     }
 }
@@ -854,11 +868,26 @@ impl Scene {
                 } else {
                     return wanted("'at' and a place, or 'in' and a vehicle", w.peek());
                 };
-                let mut p = PersonLine { name: name, start: start, face: 0.0, role: Role::Scavenger, nature: Nature::Wary, level: Level::Regular, gun: None, with: Vec::new(), tough: false, side: 0 };
+                let mut p = PersonLine { name: name, start: start, face: 0.0, role: Role::Scavenger, nature: Nature::Wary, level: Level::Regular, gun: None, with: Vec::new(), tough: false, side: 0, wear: Vec::new(), tint: None };
                 let mut nature = None;
                 while let Some(word) = w.next() {
                     match word {
                         "face" => p.face = w.num("degrees", -360.0, 360.0)?,
+                        "wear" => {
+                            let part = w.word("a part of an outfit")?;
+                            let value = w.word("what it is to be")?;
+                            if let Err(e) = Outfit::default().set_part(part, value) {
+                                return wanted("a part of an outfit and its value", Some(&e));
+                            }
+                            p.wear.push((part.to_string(), value.to_string()));
+                        }
+                        "tint" => {
+                            let mut c = [0u8; 3];
+                            for i in 0..3 {
+                                c[i] = w.num("0 to 255", 0.0, 255.0)? as u8;
+                            }
+                            p.tint = Some(c);
+                        }
                         "role" => {
                             let r = w.word("a role")?;
                             p.role = match Role::find(r) {
