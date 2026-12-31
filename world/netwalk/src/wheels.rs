@@ -1035,6 +1035,7 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let around = &g.all[0].ridden[n.saturating_sub(6)..g.all[0].ridden.len().min(n + 3)];
     let mut near = Vec::new();
     let mut lost = None;
+    let mut kept_most = 1.0_f64;
     for pair in around.windows(2) {
         let from = match Ride::from_bytes(pair[0].kind, &pair[0].bits) {
             Some(r) => r,
@@ -1057,15 +1058,20 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
             ride
         };
         let would = replay(presses.len() + 1);
+        // (or it is plainly slower than that: when it met more than one thing between two Rides, no single loss gives the very bits)
+        let going = (fleet::rolls(&would).speed as f64 - 32768.0).abs() / 8.0;
+        if going > 90.0 {
+            kept_most = kept_most.min(pace(pair[1].kind, &pair[1].bits) / going);
+        }
         if would.bytes() != pair[1].bits {
-            lost = lost.or((0..=presses.len()).find(|&j| replay(j).bytes() == pair[1].bits).map(|j| (j, presses.len(), pace(pair[1].kind, &pair[1].bits), (fleet::rolls(&would).speed as f64 - 32768.0).abs() / 8.0)));
+            lost = lost.or((0..=presses.len()).find(|&j| replay(j).bytes() == pair[1].bits).map(|j| (j, presses.len(), pace(pair[1].kind, &pair[1].bits), going)));
         }
     }
     let said = match lost {
         Some((j, of, got, would)) => format!("{:.0} units a second and not {:.0}, the loss after {} of {} inputs", got, would, j, of),
-        None => "no Ride round the thud shows it".to_string(),
+        None => format!("no single loss gives the Ride, the least of them has {:.0} % of its speed", kept_most * 100.0),
     };
-    check.line(lost.is_some(), &format!("and the car is slower for it ({})", said));
+    check.line(heard_at.is_some() && (lost.is_some() || kept_most < 0.95), &format!("and the car is slower for it ({})", said));
     end(&check);
 }
 
