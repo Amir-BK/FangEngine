@@ -1,0 +1,9 @@
+# A block of flats comes down right over the camera's street. Filmed from where the cracks have begun. D2: FROM=3.5 TO=7.75.
+island dead-signal km 10
+origin town
+time 17:30
+weather clear
+length 16
+path near 38 -4 up 0.9, 40 -1 up 1.0
+at 0 do raze {60.6 15.2} cracks
+shot 0 to 16 on near look 60 15 up 7 to 60 15 up 3.5 lens 22 shake 0.6

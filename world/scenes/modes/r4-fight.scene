@@ -1,0 +1,14 @@
+# The trailer's R4: a fight at close range in a town street, somebody plays (r4-fight.keys.json) with the battle royale's screen (FANG_ROYALE=1); the other three are bots.
+island dead-signal km 10
+origin town
+time 17:20
+weather clear
+length 9
+player at -10 0 face 180 gun ak
+person vera at -30 -1.3 face 0 role bandit gun pistol level rookie
+person igor at -20 5 face 0 role bandit gun pistol level rookie
+person oleg at -24 -8 face 0 role bandit gun pistol level rookie
+at 0 do give ammo762 200
+at 1.2 vera run -14 -1.3
+at 2.6 igor run -18 -1.3
+at 3.6 oleg run -16 -1.3

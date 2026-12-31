@@ -1,0 +1,8 @@
+# One house from one fixed camera at weathering 20; the six w*-weathering.scene differ in nothing else.
+island dead-signal km 10
+origin town
+time 15:00
+weather clear
+weathering 20
+length 3
+shot 0 to 3 at -10 -29 up 2 look -30 -49 up 3 lens 28

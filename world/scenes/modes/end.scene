@@ -1,16 +1,16 @@
 # The film's last picture: the name at dusk on the airfield, with fires round it. 9 s.
 island dead-signal km 10
 origin airfield
-time 19:20
+time 18:50
 weather clear
 length 9
-path back 44 -3 up 1.8, 36 -4 up 2.4, 28 -5 up 3.4
+path back 34 -3 up 1.8, 26 -4 up 2.4, 18 -5 up 3.4
 text "FANG ENGINE" at 95 0 face 180 high 9 deep 3.2 paint 236 239 241
-at 0 do boom fuel {84 -36}
-at 0 do boom fuel {84 36}
+at 0 do boom fuel {84 -47}
+at 0 do boom fuel {84 47}
 at 0.4 do boom fuel {106 0}
 at 0.4 do boom fuel {106 -20}
 at 0.4 do boom fuel {106 20}
-at 3.0 do boom fuel {108 -30}
-at 4.8 do boom fuel {108 30}
+at 2.4 do boom fuel {100 -44}
+at 4.3 do boom fuel {100 44}
 shot 0 to 9 on back look 95 0 up 7 lens 24 ease
