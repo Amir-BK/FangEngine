@@ -1,0 +1,19 @@
+# The trailer's horde: a helicopter comes low over hundreds that run after its noise, towards the camera. 8 s.
+island dead-signal km 10
+origin airfield
+time 08:20
+weather clear
+length 8
+path run 150 6 up 13, 118 3 up 9, 96 0 up 8, 74 -3 up 9.5, 40 -8 up 14
+path eye 62 -5 up 3.6, 60 -2 up 4.4, 57 0 up 5.4
+vehicle heli helicopter at 150 6 up 13
+person pilot in heli seat 0
+zombies 120 at 78 -10 within 10
+zombies 120 at 80 10 within 10
+zombies 150 at 98 0 within 14
+zombies 120 at 104 22 within 12
+zombies 120 at 104 -22 within 12
+zombies 150 at 124 0 within 18
+at 0 heli drive run speed 40 through
+at 0 zombies hunt 40 0
+shot 0 to 8 on eye look 100 0 up 4.2 lens 24 ease shake 0.8
