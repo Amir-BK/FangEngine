@@ -31,7 +31,7 @@ void main() {
     c *= clamp(1.0 + 0.25 * (l0 - l1) / (l0 + l1 + 1e-4), 0.8, 1.25);
     c = mix(c, textureLod(u_smp[BLOOM], uv, 0.0).rgb, 0.045);
     float key = imageLoad(u_img[EYE], ivec2(0)).x;
-    c *= 0.16 / max(key, 0.004) * exp2(f.lens.z);
+    c *= 0.19 / max(key, 0.004) * exp2(f.lens.z);
     vec2 v = (uv - 0.5) * vec2(1.0, float(size.y) / float(size.x)) * 1.1;
     c *= pow(1.0 / (1.0 + dot(v, v)), 2.0);
     c = agx(c);

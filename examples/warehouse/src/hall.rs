@@ -49,12 +49,12 @@ impl Hall {
         Ok(())
     }
 
-    // Things that lie on their side: turned about z first.
-    fn lay(&mut self, name: &str, x: f32, y: f32, z: f32, turn: f32) -> Result<(), String> {
+    // A wheel laid flat (made standing, its axle along z, middle at height r): its middle at x, z and its axle's middle at y.
+    fn lay(&mut self, name: &str, x: f32, y: f32, z: f32, r: f32, turn: f32) -> Result<(), String> {
         let model = self.model(name)?;
         let a = turn.to_radians();
         let (s, c) = (sin(a), cos(a));
-        self.scene.places.push(Place { model, rows: [0.0, -c, s, x, 1.0, 0.0, 0.0, y, 0.0, s, c, z] });
+        self.scene.places.push(Place { model, rows: [c, -s, 0.0, x + s * r, 0.0, 0.0, 1.0, y, -s, -c, 0.0, z + c * r] });
         Ok(())
     }
 }
@@ -380,7 +380,7 @@ fn goods(h: &mut Hall) -> Result<(), String> {
     h.put("extinguisher", -7.62, 0.75, 1.5, 90.0)?;
     h.put("sign", -4.75, 0.0, 5.1, 68.0)?;
     for i in 0..4 {
-        h.lay("tyre", -7.45 + i as f32 * 0.02, 0.13 + i as f32 * 0.262, -1.3 + (i % 2) as f32 * 0.03, i as f32 * 37.0)?;
+        h.lay("tyre", -7.45 + i as f32 * 0.02, 0.13 + i as f32 * 0.262, -1.3 + (i % 2) as f32 * 0.03, 0.345, i as f32 * 37.0)?;
     }
     for (n, y, t) in [("crate_grey", 0.0, 90.0), ("crate_grey", 0.171, 91.0), ("crate_blue", 0.342, 88.0), ("crate_grey", 0.513, 90.0), ("crate_blue", 0.684, 93.0)] {
         h.put(n, -7.45, y, -2.5, t)?;
