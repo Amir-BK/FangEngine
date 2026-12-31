@@ -18,7 +18,7 @@ x0,x1=430,1840
 for i in range(N):
     im=Image.new("RGBA",(W,H),(0,0,0,0)); d=ImageDraw.Draw(im)
     k=min(1,(i+1)/40); k=1-(1-k)**2
-    d.text((86,70),"Fast, and even",font=big,fill=(244,245,246,255))
+    d.text((86,70),"Fast and steady",font=big,fill=(244,245,246,255))
     d.text((90,212),label,font=font(36,"SemiBold"),fill=(244,245,246,230))
     for r,((t,v),f,l) in enumerate(zip(data,fps,low)):
         y=300+r*185; h=150

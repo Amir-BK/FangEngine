@@ -25,7 +25,7 @@ ROYALE="FANG_ROYALE=1 FANG_ROYALE_SEED=7"
 for slot; do case $slot in
   R-title) scene R-title r-title 3.52 7.78 ;;
   A-title) scene A-title a-title 1.4 5.66 ;;
-  A3) scene A3 a3-crash 5.92 10.2 ;;
+  A3) scene A3 a3-crash 5.27 9.55 ;;
   R1) played R1 $M/r1-jump.keys.json 30 0 20.06 22.44 $ROYALE ;;
   R2) played R2 $M/r2-canopy.keys.json 30 0 31.6 34.0 $ROYALE ;;
   R3) played R3 $M/r3-attach.keys.json 20 0 1.28 5.54 "FANG_CMD=time 10:00; heli; give carbine; give suppressor; give scope; give foregrip; give ammo556 60" ;;

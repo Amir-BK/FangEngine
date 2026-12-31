@@ -185,7 +185,7 @@ Waits for "characters": it can be filmed today, but the new figures (branch `fac
 
 ### Destruction
 
-- **The crash.** `at T do dive {X Y} {face D} UP SPEED FROM` sends the game's own aeroplane (`dive heli` the helicopter): it goes on through what it strikes, blows up in there, and its broken wreck burns. It has no wings of a path: from farther off than about 130 m it climbs over what it is to hit, so try with `SHEET=1`. `at T NAME crash` is for a staged aircraft: it goes up where it first touches something.
+- **The crash.** `at T do dive {X Y} {face D} UP SPEED FROM` sends the game's own aeroplane (`dive heli` the helicopter): it goes on through what it strikes, blows up in there, and its broken wreck burns. It has no wings of a path: from farther off than about 130 m it climbs over what it is to hit, so try with `SHEET=1`. `at T NAME crash` is for a staged aircraft: it goes up where it first touches something, on open ground when its wheels or skids do, and what is left drops on its belly.
 - **The collapse.** One crash does not bring a block of flats down: `at T do raze {X Y} cracks` does, some 5 s after it begins to crack.
 - **What a crowd breaks.** Zombies take a door or a window before a wall, so a house whose wall is to give way needs all its doors barred, and half a minute.
 - **Lamps** fall to a car from 27 km/h on, and it speeds up by 3 m/s each second: give it a run-up of 50 m or more.
