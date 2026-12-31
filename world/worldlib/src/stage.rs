@@ -32,6 +32,7 @@ use crate::game::{Game, SEEDS};
 use crate::landmarks;
 use crate::letters::letters;
 use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::people::{self, Outfit};
 use crate::ruins;
 use crate::settle::{self, Block, Field, Pose, Track};
 use crate::skydive::{self, Dive, Diving, Pull};
@@ -84,6 +85,27 @@ struct Actor {
     kept: Option<Npc>, // while it sits
     last: ([f64; 3], f64), // where it was seen last: the dead are taken away in the end
     falls: Option<Fall>,   // it has jumped (`kept` has it until it is down)
+    glance: Glance,
+    smile: (f64, f64, f64, f64), // from, to, since, in how many seconds
+}
+
+// The head turned from where the body faces (Order::Glance): from where it was, to the place as it is now.
+#[derive(Clone, Copy)]
+struct Glance {
+    given: bool,
+    at: Option<Spot>,
+    eyes: f64, // degrees, to the right positive
+    since: f64,
+    over: f64,
+    from: (f64, f64), // the head (radians, left positive) and the eyes when it was given
+    is: (f64, f64),
+}
+
+const NECK: f64 = 1.9; // radians: how far round a head and chest go
+
+fn eased(since: f64, over: f64, now: f64) -> f64 {
+    let t = if over <= 0.0 { 1.0 } else { ((now - since) / over).max(0.0).min(1.0) };
+    t * t * (3.0 - 2.0 * t)
 }
 
 // A weapon into somebody's bag, with a magazine, and into the hands.
@@ -663,6 +685,17 @@ impl Stage {
                 }
                 return; // (and goes on with what it does)
             }
+            Order::Glance(at, eyes_too, over) => {
+                let g = &mut self.actors[i].glance;
+                let from = g.is;
+                *g = Glance { given: true, at: at, eyes: eyes_too, since: self.time, over: over, from: from, is: from };
+                return; // (and goes on with what it does)
+            }
+            Order::Smile(k, over) => {
+                let is = self.smile_of(i);
+                self.actors[i].smile = (is, k, self.time, over);
+                return;
+            }
             Order::Draw(what) => {
                 if let Some(k) = s.npcs.at(self.actors[i].id) {
                     arm(&mut s.npcs.list[k], what, true);
@@ -709,6 +742,39 @@ impl Stage {
             n.controls = Controls::still();
             n.strolls = false;
         }
+    }
+
+    fn smile_of(&self, i: usize) -> f64 {
+        let (from, to, since, over) = self.actors[i].smile;
+        from + (to - from) * eased(since, over, self.time)
+    }
+
+    // Its head and face, as the glances and smiles have them now.
+    fn wear_mien(&mut self, s: &mut Survival, world: &World, i: usize) {
+        let k = match s.npcs.at(self.actors[i].id) {
+            Some(k) => k,
+            None => return,
+        };
+        let smile = self.smile_of(i);
+        let g = self.actors[i].glance;
+        if g.given {
+            let (mut head, mut eyes) = (0.0, 0.0);
+            if let Some(at) = g.at {
+                let to = self.now(Some(&s.npcs), world, at, false);
+                let n = &s.npcs.list[k];
+                let off = wrap(yaw_to(n.place(), to) - n.look) as f64;
+                head = (off + g.eyes * RAD).max(-NECK).min(NECK);
+                eyes = -g.eyes; // to the left positive
+            }
+            let t = eased(g.since, g.over, self.time);
+            self.actors[i].glance.is = (g.from.0 + (head - g.from.0) * t, g.from.1 + (eyes - g.from.1) * t);
+        }
+        let is = self.actors[i].glance.is;
+        let n = &mut s.npcs.list[k];
+        n.mien.turn = if n.dead { 0.0 } else { is.0 as f32 };
+        n.mien.held = g.given;
+        n.mien.eyes = (is.1 / 25.0 * people::EYES as f64).round().max(-(people::EYES as f64)).min(people::EYES as f64) as i8;
+        n.mien.smile = (smile * people::SMILES as f64).round() as u8;
     }
 
     // What a person presses in the steps of this frame.
@@ -1648,6 +1714,14 @@ impl Game {
             if let Some(k) = s.npcs.at(id) {
                 let n = &mut s.npcs.list[k];
                 n.driver = Driver::Outside;
+                n.mien.tint = p.tint;
+                if !p.wear.is_empty() {
+                    let mut o = Outfit::default();
+                    for (part, value) in p.wear.iter() {
+                        let _ = o.set_part(part, value); // (the file's reader has tried them)
+                    }
+                    n.wears = Some(o.clamped());
+                }
                 if let Some(g) = p.gun {
                     let w = weapon::of_item(Some(g));
                     if n.bag.count(g) == 0 {
@@ -1661,7 +1735,7 @@ impl Game {
                     arm(n, *g, false);
                 }
             }
-            st.actors.push(Actor { id: id, order: Order::Hold, eyes: Order::Hold, low: false, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)), falls: None });
+            st.actors.push(Actor { id: id, order: Order::Hold, eyes: Order::Hold, low: false, since: 0.0, way: Vec::new(), k: 0, round: false, sits: None, kept: None, last: (at, st.angle(p.face)), falls: None, glance: Glance { given: false, at: None, eyes: 0.0, since: 0.0, over: 0.0, from: (0.0, 0.0), is: (0.0, 0.0) }, smile: (0.0, 0.0, 0.0, 0.0) });
             if let Start::Sits(v, seat) = p.start {
                 st.sit(&mut s, i, v, seat);
                 if st.actors[i].sits.is_none() {
@@ -1732,6 +1806,7 @@ impl Game {
             }
             for i in 0..st.actors.len() {
                 st.drive_person(&mut s, &self.world, i);
+                st.wear_mien(&mut s, &self.world, i);
                 st.fall_on(&mut s, &self.world, i, dt);
             }
             for i in 0..st.actors.len() {

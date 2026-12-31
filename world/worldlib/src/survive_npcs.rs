@@ -23,7 +23,7 @@ use crate::character::{wrap_angle, Character};
 use crate::digest::Mix as Print;
 use crate::feet::{self, Feet, Press};
 use crate::obstacle::Obstacle;
-use crate::people::Outfit;
+use crate::people::{Mien, Outfit};
 use crate::skydive::Landed;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::survive_collapse;
@@ -109,6 +109,7 @@ pub struct Npc {
     pub rng: Rng,
     pub wears: Option<Outfit>, // squad.rs: how it is drawn, whatever its bag says,
     pub hidden: bool,          // and that it is not drawn at all
+    pub mien: Mien,            // a scene's: its head turned, a smile
 }
 
 impl Npc {
@@ -159,6 +160,7 @@ impl Npc {
             said_t: 0.0,
             rng: Rng::new(1),
             wears: None,
+            mien: Mien::none(),
             hidden: false,
         }
     }

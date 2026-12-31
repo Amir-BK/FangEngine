@@ -1,0 +1,20 @@
+# "Disaster girl": a woman near the lens turns from the fire to us and smiles; behind her a pale house burns.
+# Filmed: bash tools/film.sh world/scenes/modes/d4-disaster.scene with FROM=50 TO=54.25 (the fire takes 45 s to break through the roof).
+# On the runway, for the asphalt in front and nothing between her and the house.
+island dead-signal km 10
+origin airfield
+time 10:00
+weather windy
+weathering 0
+length 56
+person girl at 81.45 -3.8 face -70 role scavenger wear body woman wear hair bob wear haircolor brown wear top tee wear pants jeans wear pack none wear hat none tint 232 190 194
+person b1 at 96 -7.3 face 0 wear pack none wear hat none wear top coat wear color charcoal
+person b2 at 97.5 -6.3 face 10 wear pack none wear hat none wear top jacket wear color tan
+person b3 at 99 -4.9 face -10 wear body woman wear pack none wear hat none wear top hoodie wear color navy
+vehicle white van at 102 2 face 100 paint 4
+at 0 do place house small {125 -10} turn {face 180} walls 0 roof 0
+at 1 do burn {123 -10} wide 500
+at 0 girl glance 125 -10 over 0
+at 50.7 girl glance 80 -4 eyes -16 over 0.8
+at 51.4 girl smile 1 over 0.5
+shot 0 to 56 at 80 -4 up 1.55 look 110 -4 up 1.5 lens 50 aperture 1.6 focus girl

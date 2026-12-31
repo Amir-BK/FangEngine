@@ -382,6 +382,7 @@ pub fn skeleton() -> Skeleton {
 
 #[derive(Clone, Copy)]
 pub struct HairInput {
+    pub shut: f32, // the lids at least this far down (a smile)
     pub dt: f32,
     pub world_x: f64,
     pub world_y: f64,
@@ -404,6 +405,7 @@ pub struct HairInput {
 impl HairInput {
     pub fn still() -> HairInput {
         HairInput {
+            shut: 0.0,
             dt: 0.0,
             world_x: 0.0,
             world_y: 0.0,
@@ -823,10 +825,11 @@ impl HairSim {
         let eyelid_model_p = mats[HEAD].transform_point(eyelid_local_t);
         let head_delta_q = parent_q[HEAD].mul(parent_bind_q[HEAD].conjugate());
         // Drop upper eyelid shutter downward and slightly forward across the eyeball curve
-        let drop_cm = 1.38 * self.blink_val;
-        let out_cm = 0.28 * sin(self.blink_val * 3.14159265);
+        let shut = self.blink_val.max(inp.shut);
+        let drop_cm = 1.38 * shut;
+        let out_cm = 0.28 * sin(shut * 3.14159265);
         let eye_off = head_delta_q.rotate(Vec3::new(0.0, -drop_cm * k, out_cm * k));
-        let eye_tilt = head_delta_q.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.14 * self.blink_val));
+        let eye_tilt = head_delta_q.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.14 * shut));
         mats[BONE_EYELID] = Mat4::trs(eyelid_model_p + eye_off, eye_tilt, 1.0);
 
         let brow_bind_pos = mat_pos(&skel.bind_world[BONE_BROW]);

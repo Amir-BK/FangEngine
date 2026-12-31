@@ -1,0 +1,9 @@
+# Gliding along a street left for years.
+island dead-signal km 10
+origin town
+time 15:00
+weather clear
+weathering 100
+length 5
+path glide 22 -34 up 2.2, 32 -25 up 2.1, 43 -16 up 2
+shot 0 to 4 on glide look 58 -2 up 4 to 66 4 up 4 lens 24

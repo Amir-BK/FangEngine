@@ -9,7 +9,7 @@ use fang::skin::SoftMesh;
 
 use survival::item::{self, ItemId};
 
-use crate::people::{self, Outfit};
+use crate::people::{self, Mien, Outfit};
 use crate::planardata::*;
 use crate::rigdata::BONE_NAMES;
 
@@ -136,7 +136,7 @@ fn colors(o: &Outfit) -> [[u8; 3]; KINDS] {
 }
 
 // Puts a part's faces into `m`; without `dye` they are the crowd's.
-fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: Points, faces: Faces, dye: Option<&[[u8; 3]; KINDS]>) {
+fn build(m: &mut SoftMesh, skel: &Skeleton, k: f32, points: &[[i16; 8]], faces: Faces, dye: Option<&[[u8; 3]; KINDS]>) {
     let head = BONE_NAMES.iter().position(|n| *n == "Head").unwrap_or(0);
     let spine2 = BONE_NAMES.iter().position(|n| *n == "Spine2").unwrap_or(0);
     let max_bone = skel.len().saturating_sub(1);
@@ -302,9 +302,101 @@ fn vested(o: &Outfit) -> bool {
     o.top == people::TOP_VEST || o.vest != people::VEST_NONE
 }
 
+const PUPIL: usize = 6;
+const MOUTH_REACH: f32 = 2.4; // cm: how far round a corner of the mouth a smile moves the skin
+
+// The points of a head with a smile and a look to the side (Mien): the same faces, some corners moved. In centimetres, x to the figure's left.
+fn expression(points: Points, faces: Faces, head: usize, mien: &Mien) -> Vec<[i16; 8]> {
+    let smile = mien.smile as f32 / people::SMILES as f32;
+    let eyes = mien.eyes as f32 / people::EYES as f32;
+    let mut lips = vec![false; points.len()];
+    let mut brows = vec![false; points.len()];
+    let mut iris = vec![false; points.len()];
+    for f in faces.iter() {
+        for i in 0..4 {
+            let at = f[i] as usize;
+            match f[4] as usize {
+                LIP => lips[at] = true,
+                BROW => brows[at] = true,
+                IRIS | PUPIL => iris[at] = points[at][3] as usize == head && points[at][2] > 0,
+                _ => {}
+            }
+        }
+    }
+    let cm = |i: usize, j: usize| points[i][j] as f32;
+    // the corners of the mouth: the outermost points of the lips
+    let mut corner = [[0.0f32; 3]; 2];
+    for i in 0..points.len() {
+        if lips[i] {
+            let side = if cm(i, 0) > 0.0 { 0 } else { 1 };
+            if cm(i, 0).abs() > corner[side][0].abs() {
+                corner[side] = [cm(i, 0), cm(i, 1), cm(i, 2)];
+            }
+        }
+    }
+    // the eyes' middles, and which points are of the iris or lie on one
+    let mut eye = [[0.0f32; 3]; 2];
+    let mut count = [0.0f32; 2];
+    for i in 0..points.len() {
+        if iris[i] && cm(i, 0).abs() < 600.0 {
+            let side = if cm(i, 0) > 0.0 { 0 } else { 1 };
+            for j in 0..3 {
+                eye[side][j] += cm(i, j);
+            }
+            count[side] += 1.0;
+        }
+    }
+    for side in 0..2 {
+        for j in 0..3 {
+            eye[side][j] /= count[side].max(1.0);
+        }
+    }
+    let mut out: Vec<[i16; 8]> = points.to_vec();
+    for i in 0..points.len() {
+        if points[i][3] as usize != head {
+            continue;
+        }
+        let (x, y, z) = (cm(i, 0), cm(i, 1), cm(i, 2));
+        let (mut dx, mut dy, mut dz) = (0.0f32, 0.0f32, 0.0f32);
+        let side = if x > 0.0 { 0 } else { 1 };
+        // the mouth, one corner more than the other: a knowing one
+        for (s, c) in corner.iter().enumerate() {
+            let d = ((x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]) + (z - c[2]) * (z - c[2])).sqrt() / 100.0;
+            let w = (1.0 - d / MOUTH_REACH).max(0.0) * smile * if s == 0 { 1.0 } else { 0.7 };
+            dy += w * 170.0;
+            dx += w * if s == 0 { 70.0 } else { -70.0 };
+            dz -= w * 30.0;
+        }
+        if brows[i] {
+            dy += smile * if x.abs() < 200.0 { -15.0 } else if side == 0 { 45.0 } else { 10.0 };
+        }
+        // the lower lids, pushed up by the cheeks
+        let e = eye[side];
+        if !iris[i] && !brows[i] && y < e[1] - 20.0 && y > e[1] - 130.0 && (x - e[0]).abs() < 170.0 && z > e[2] - 150.0 {
+            dy += smile * 28.0;
+        }
+        for j in 0..points.len() {
+            if iris[j] && (cm(j, 0) - x).abs() < 3.0 && (cm(j, 1) - y).abs() < 3.0 && (cm(j, 2) - z).abs() < 25.0 {
+                dx += eyes * 55.0;
+                dz += 12.0 * eyes.abs();
+                break;
+            }
+        }
+        out[i][0] = (x + dx) as i16;
+        out[i][1] = (y + dy) as i16;
+        out[i][2] = (z + dz) as i16;
+    }
+    out
+}
+
 // The man or the woman of a clamped outfit.
-pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
-    let dye = colors(o);
+pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit, mien: &Mien) -> SoftMesh {
+    let mut dye = colors(o);
+    if let Some(c) = mien.tint {
+        dye[TOP] = c;
+        dye[TEE] = c;
+        dye[TRIM] = mix(c, [0, 0, 0], 0.16);
+    }
     let woman = o.body == people::BODY_WOMAN;
     let mut parts: Vec<Part> = Vec::new();
     parts.push(either(woman, (&MAN_POINTS, &MAN_FACES), (&WOMAN_POINTS, &WOMAN_FACES)));
@@ -334,8 +426,15 @@ pub fn survivor(skel: &Skeleton, k: f32, o: &Outfit) -> SoftMesh {
         }
     }
     let mut m = SoftMesh::new();
-    for (points, faces) in parts.iter() {
-        build(&mut m, skel, k, points, faces, Some(&dye));
+    let head = BONE_NAMES.iter().position(|n| *n == "Head").unwrap_or(0);
+    for (i, (points, faces)) in parts.iter().enumerate() {
+        // (the first part is the body, with the face)
+        if i == 0 && (mien.smile != 0 || mien.eyes != 0) {
+            let moved = expression(points, faces, head, mien);
+            build(&mut m, skel, k, &moved, faces, Some(&dye));
+        } else {
+            build(&mut m, skel, k, points, faces, Some(&dye));
+        }
     }
     m
 }

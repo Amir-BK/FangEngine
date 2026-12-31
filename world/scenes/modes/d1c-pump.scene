@@ -1,0 +1,17 @@
+# A pickup into a shed that goes up in a fireball. D1, last third (FROM=6.71 TO=8.15).
+island dead-signal km 10
+origin airfield
+time 16:00
+weather clear
+length 12
+path a -90 0, -40 0, 20 0, 90 0
+vehicle v1 pickup at -90 0 paint 0
+person p1 in v1
+at 0 do place shed {0 0}
+at 0 do place table {-2 1.5}
+at 0 do place bin {-2 -1.5}
+at 0 do place hydrant {2 2}
+at 0 v1 drive a speed 90 through
+at 7.6 do boom fuel {1 0}
+at 7.75 do boom gas {2 1}
+shot 0 to 12 at 9 -8 up 0.8 look 0 0 up 1.6 lens 24 shake 1.5

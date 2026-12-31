@@ -1,0 +1,18 @@
+# A house in full flames at dusk, the camera going fast past it. D3: FROM=19.9 TO=22.25.
+island dead-signal km 10
+origin town
+time 19:45
+weather clear
+length 24
+path past -8 -30 up 1.5, -18 -29 up 1.7, -28 -31 up 1.6
+at 0 do burn {-26 -46} wide 350
+at 0.5 do burn {-32 -46} wide 350
+at 1 do burn {-26 -52} wide 350
+at 2 do burn {-30 -56} wide 350
+at 3 do burn {-36 -50} wide 350
+at 6 do burn {-28 -48} wide 350
+at 10 do burn {-32 -50} wide 350
+at 14 do burn {-26 -46} wide 350
+at 18 do burn {-30 -46} wide 350
+shot 0 to 20 at -8 -30 up 1.5 look -30 -49 up 3 lens 24
+shot 20 to 22.5 on past look -28 -49 up 3 lens 22 shake 0.8
