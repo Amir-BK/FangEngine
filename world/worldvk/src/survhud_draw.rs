@@ -371,20 +371,20 @@ impl SurvHud {
             prompt(gpu, base - (LINE * l.u) as i32, l.u, "B", "hide in it");
         } else if s.leap_at.is_some() {
             // (below)
-        } else if s.build_hint() && s.use_prompt().is_none() && s.fort_doorway_prompt().is_none() && s.blaze.douse.is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
+        } else if s.build_hint() && !s.player.swimming && !lowest_taken(s) && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
         crate::fortifydraw::hint(gpu, s, &l, base);
         let mut shove = 2.0 * LINE;
         if let (Some(w), false) = (s.leap_at, s.building.on) {
             // over what else E and B do here
-            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { LINE } else { 2.0 * LINE };
+            let up = if !lowest_taken(s) && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { LINE } else { 2.0 * LINE };
             prompt(gpu, base - (up * l.u) as i32, l.u, "Space", if w.into { "climb in at the window" } else if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
             if up > LINE {
                 shove = 3.0 * LINE;
             }
         } else if s.leap.is_none() && !s.building.on && s.hide.is_none() && game.ch.vault.prompt.is_some() {
-            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else { LINE };
+            let up = if !lowest_taken(s) && s.hide_at.is_none() { 0.0 } else { LINE };
             prompt(gpu, base - (up * l.u) as i32, l.u, "Space", "vault");
         }
         if s.beset && s.needs.stamina >= 22.0 {
@@ -625,10 +625,10 @@ impl SurvHud {
         // with no room for the gun, which then does not shoot, faint; and the trigger says so
         let full = s.fight.room.full;
         let alpha = if full { 0.25 } else if s.player.aiming { 0.95 } else { 0.7 };
-        if s.sights.up && s.fight.room.blind && s.fight.reload_left <= 0.0 {
-            word(gpu, l, cx, cy + (34.0 * l.u) as i32, "No room to look down the sights", WHITE, 0.8);
-        } else if s.fight.room.told > 0.0 {
+        if s.fight.room.told > 0.0 {
             word(gpu, l, cx, cy + (34.0 * l.u) as i32, "No room to shoot", WHITE, (s.fight.room.told as f32 * 3.0).min(1.0));
+        } else if s.sights.up && s.fight.room.blind && s.fight.reload_left <= 0.0 {
+            word(gpu, l, cx, cy + (34.0 * l.u) as i32, "No room to look down the sights", WHITE, 0.8);
         }
         let ticks = [
             Rect { x: cx - out - long, y: cy - thick / 2, w: long, h: thick },
@@ -1152,6 +1152,19 @@ fn round_over(gpu: &mut Gpu, s: &Survival, l: &Layout, d: &Done) {
 }
 
 // The key of something that stops bleeding, while there is blood to stop.
+// Is something said in the lowest line of the prompts, so that whatever else can be done goes over it?
+pub fn lowest_taken(s: &Survival) -> bool {
+    s.use_prompt().is_some()
+        || s.craft_progress().is_some()
+        || s.fort_progress().is_some()
+        || s.search_progress().is_some()
+        || s.bar_progress().is_some()
+        || s.blaze.douse.is_some()
+        || s.fort_doorway_prompt().is_some()
+        || bandage_key(s).is_some()
+        || (s.player.swimming && s.needs.stamina <= 0.0)
+}
+
 fn bandage_key(s: &Survival) -> Option<usize> {
     if s.needs.bleeding == 0 {
         return None;

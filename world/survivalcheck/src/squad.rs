@@ -241,6 +241,26 @@ pub fn run(c: &mut Check) {
     keys(&mut g, 2, KEY_C);
     keys(&mut g, 2, KEY_1);
 
+    // the pointer on a comrade picks him, a step beside him it is the ground there: one walks past one's own people
+    let mut on = [(0, 0); 2];
+    for k in 0..squad(&g).units.len() {
+        let (at, far) = (squad(&g).units[k].at, squad(&g).view.size.1 as f64 / 720.0 * 24.0);
+        if !squad(&g).units[k].ours || squad(&g).units[k].bound || k == squad(&g).chosen {
+            continue;
+        }
+        if let Some(p) = squad(&g).view.seen([at[0], at[1], at[2] + 32.0]) {
+            for (n, side) in [0.0, far].iter().enumerate() {
+                if let Some(q) = g.squad.as_mut() {
+                    q.view.pointer = [p[0] + side, p[1]];
+                }
+                keys(&mut g, 1, 0);
+                on[n].0 += 1;
+                on[n].1 += (squad(&g).hover.unit == Some(k)) as i32;
+            }
+        }
+    }
+    c.line(on[0].0 >= 2 && on[0].1 == on[0].0 && on[1].1 == 0, &format!("squad: the pointer on a comrade picks him ({} of {}), just beside him it does not ({})", on[0].1, on[0].0, on[1].1));
+
     // a fight on order: one of theirs is put before the gate, twelve metres from Deacon
     let shot = {
         let Game { world, squad, survival, .. } = &mut g;

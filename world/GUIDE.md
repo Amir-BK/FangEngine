@@ -457,8 +457,9 @@ down the gun's sights, and stays there without a button until the next press; ru
 wardrobe and death lower the sights too, and a reload lowers them while it lasts. In them one walks, and **C** still crouches. The hunting
 rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the window it is `FANG_SIGHTS` (on; `0` turns it off).
 
-**Close to a wall** a gun needs room: it comes back to the hip and still shoots, but one does not look down its sights; closer still it goes upright and does not shoot, and the
-screen says so. Step back, take a shorter gun, or shoot out of the window.
+**Close to a wall** a gun needs room: it comes back to the hip and still shoots, but one does not look down its sights; closer still it goes upright. Out of a
+window or past a door post it shoots all the same. With the wall itself before it, it does not, and the screen says so; the click then shoves off whoever is close.
+Step back, or take a shorter gun.
 A bat, an axe or a knife is held closer there, and a blow that meets the wall stops and bounces back; it wears the wall, or hits who is before it, as ever.
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as

@@ -22,13 +22,14 @@ const IN_BLOW: f32 = 0.05; // in a blow,
 const OUT_BLOW: f32 = 0.15; // and when that finds room
 
 pub struct Swing {
+    owed: Option<([f64; 3], u8)>, // it was stopped in this step: where and by what, to be heard if the rules' own blow is not
     pub caught: f32, // seconds since the blow was stopped; below 0: it was not
     pub at: f32,     // and where in its way (strikes::clock)
 }
 
 impl Swing {
     pub fn new() -> Swing {
-        Swing { caught: -1.0, at: 0.0 }
+        Swing { owed: None, caught: -1.0, at: 0.0 }
     }
 }
 
@@ -106,14 +107,24 @@ impl Survival {
             self.fight.swing.at = t;
             if !self.fight.met {
                 // the rules had it meet nothing, as it was out of its reach or to the side: it is heard all the same
-                self.fight.met = true;
                 h.close = 0.0;
                 if let Some(l) = line(ch, h, look, 0.0) {
                     let (stuff, far) = stuff_met(world, l[0], l[2], ch.z, &mut scratch);
                     let at = [l[0][0] + (l[2][0] - l[0][0]) * far, l[0][1] + (l[2][1] - l[0][1]) * far, l[0][2] + (l[2][2] - l[0][2]) * far];
-                    self.fight.mark(at, false);
-                    self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+                    self.fight.swing.owed = Some((at, stuff));
                 }
+            }
+        }
+    }
+
+    // After the rules have had their say in this step (Survival::strike comes after the arms are posed): a blow that met nothing by them, but was
+    // stopped, is heard. One that did meet something has had its sound.
+    pub(crate) fn swing_heard(&mut self) {
+        if let Some((at, stuff)) = self.fight.swing.owed.take() {
+            if !self.fight.met {
+                self.fight.met = true;
+                self.fight.mark(at, false);
+                self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
             }
         }
     }

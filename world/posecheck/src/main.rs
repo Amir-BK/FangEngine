@@ -1424,9 +1424,9 @@ fn slung_check(only: &str) -> u32 {
             continue;
         }
         let (worst, far, at) = found[g];
-        // (how far off is judged on the bare back and the two widest packs: at the shoulders the others' edges slant away from under a gun)
-        let wide = [people::PACK_NONE, people::PACK_FIELD, people::PACK_HIKING];
-        let good = worst < 1.0 && (0..BODIES).all(|b| wide.iter().all(|k| far[b * PACKS + *k as usize] < 5.8));
+        // (a crossbow on its belly touches only the two widest packs: at the shoulders the others' edges slant away from under it)
+        let near = |k: usize| if k == people::PACK_NONE as usize { 5.8 } else if w == weapon::CROSSBOW && k != people::PACK_FIELD as usize && k != people::PACK_HIKING as usize { 7.5 } else { 2.2 };
+        let good = worst < 1.0 && (0..BODIES).all(|b| (0..PACKS).all(|k| far[b * PACKS + k] < near(k)));
         println!("{}  on the back: {:<10} {:.1} cm in the figure (body, pack, pose, second: {:?}), off each pack of each body {:.1?} cm", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], worst, at, far);
         if !good {
             bad += 1;

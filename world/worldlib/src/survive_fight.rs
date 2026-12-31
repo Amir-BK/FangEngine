@@ -195,7 +195,7 @@ impl Fight {
 
 // Where a shot starts and goes: the cross-hair's ray from abreast of the figure, else from the eye towards what it meets.
 // (x, y) and `eye`, a height: where the eye is; z: the feet.
-fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, eye: f64, scratch: &mut Vec<crate::obstacle::Obstacle>) -> ([f64; 3], [f64; 3]) {
+pub(crate) fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, eye: f64, scratch: &mut Vec<crate::obstacle::Obstacle>) -> ([f64; 3], [f64; 3]) {
     let c = aim.chest;
     let along = ((c[0] - aim.eye[0]) * aim.look[0] + (c[1] - aim.eye[1]) * aim.look[1] + (c[2] - aim.eye[2]) * aim.look[2]).max(0.0);
     let from = [aim.eye[0] + aim.look[0] * along, aim.eye[1] + aim.look[1] * along, aim.eye[2] + aim.look[2] * along];
@@ -462,10 +462,14 @@ impl Survival {
             }
             if pull && free && self.fight.reload_left <= 0.0 {
                 if self.fight.loaded[w as usize] > 0 && self.fight.room.full {
-                    // (no room before the muzzle: it stays up, and the round in it)
+                    // (no room before the muzzle, nor for the round: it stays up, and the round in it. Whoever is close is shoved off)
                     self.fight.room.told = crate::survive_room::TOLD;
+                    if s.keys.attack_now && !self.shoved_by(world, boom.yaw).is_empty() {
+                        self.shove(world, boom.yaw);
+                    }
                 } else if self.fight.loaded[w as usize] > 0 {
                     fire = true;
+                    self.fight.room.up = false; // (where it was held upright it comes down for this)
                     self.fight.loaded[w as usize] -= 1;
                     self.fight.cooldown += self.between_shots(w);
                     self.fight.shot = 0.0;
@@ -529,6 +533,7 @@ impl Survival {
             // where the camera looks now, not where it did at the click
             self.strike(world, &s.aim, boom.yaw, w);
         }
+        self.swing_heard();
     }
 
     // Where the arms point, how far to the left of the figure's front and how far up.
@@ -919,7 +924,9 @@ impl Survival {
     }
 
     // Reduces animal hp, emits AnimalHit / AnimalDied, and marks chunk depleted on kill.
+    // `damage` as weapons count it, made for zombies (a walker has 2.1). Animals have health as people do, and lose it by the same measure.
     pub fn hurt_animal(&mut self, i: usize, damage: f64, at: [f64; 3]) -> bool {
+        let damage = survival::npc::harm(damage, false, self.mode.flesh);
         if i >= self.wildlife.animals.len() || !self.wildlife.animals[i].alive() {
             return false;
         }
@@ -938,20 +945,12 @@ impl Survival {
         killed
     }
 
-    // Both hands against whoever is close in front: they reel back, and the nearest falls over. It costs stamina, hurts nobody and is
-    // the way out of a crowd. Ours.
-    pub fn shove(&mut self, world: &World, yaw: f32) {
-        if self.shove_wait > 0.0 || self.needs.stamina < SHOVE_COST {
-            return;
-        }
-        self.shove_wait = SHOVE_WAIT;
-        self.needs.spend(SHOVE_COST);
+    // Whom a shove would reach now, and how far off each is.
+    fn shoved_by(&mut self, world: &World, yaw: f32) -> Vec<(usize, f64)> {
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         let fx = -(sin(yaw) as f64);
         let fy = -(cos(yaw) as f64);
-        let mut nearest: Option<usize> = None;
-        let mut near = 1.0e9;
-        let mut count = 0;
+        let mut out = Vec::new();
         for i in 0..self.foes.list.len() {
             let z = self.foes.list[i];
             let dx = z.x - px;
@@ -963,6 +962,25 @@ impl Survival {
             if world.sight_blocked([px, py, self.player.lowered(pz + CHEST, lying::CHEST_UP)], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_some() {
                 continue;
             }
+            out.push((i, d));
+        }
+        out
+    }
+
+    // Both hands against whoever is close in front: they reel back, and the nearest falls over. It costs stamina, hurts nobody and is
+    // the way out of a crowd. Ours.
+    pub fn shove(&mut self, world: &World, yaw: f32) {
+        if self.shove_wait > 0.0 || self.needs.stamina < SHOVE_COST {
+            return;
+        }
+        self.shove_wait = SHOVE_WAIT;
+        self.needs.spend(SHOVE_COST);
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let mut nearest: Option<usize> = None;
+        let mut near = 1.0e9;
+        let mut count = 0;
+        for (i, d) in self.shoved_by(world, yaw) {
+            let z = self.foes.list[i];
             count += 1;
             if z.kind == foe::BRUTE {
                 continue; // nobody shoves one of those

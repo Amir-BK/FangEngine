@@ -198,12 +198,15 @@ What differs from the plan above, or was not said there:
 ## No room for the gun
 
 A gun held out went through walls, doors, furniture and cars, and shot from behind them. What the player holds now makes way, in the steps the makers of Arma Reforger describe for
-theirs: `worldlib/src/survive_room.rs` (how much room there is, and what follows), `survive_held.rs` (the poses). Checks: `room` and `poke` of `survivalcheck`, "aimed without room" and
+theirs: `worldlib/src/survive_room.rs` (how much room there is, and what follows), `survive_held.rs` (the poses). Checks: `room`, `atwindow` and `poke` of `survivalcheck`, "aimed without room" and
 "loaded" of `posecheck` (`bash tools/pose-sheet.sh mosin room|loadin` draws them).
 
 1. **A little short:** the chest leans back, then the hands bring the gun back to the hip (a short one to the breast). It shoots as before, over the shoulder.
 2. **Too short for the sights:** they are not to be had, or lower themselves and come back when there is room, as with a reload. The screen says "No room to look down the sights".
-3. **None even at the hip:** the gun goes upright and does not shoot. The round stays in it, the cross-hair is faint, and the trigger brings up "No room to shoot".
+3. **None even at the hip:** the gun goes upright. If the round's own way is free, from the body past the end of the gun, the trigger brings the gun down to the hip for 0.4 s and
+   it shoots: at a window, past a door post or a lamp, only the gun has no room.
+4. **Nor for the round:** it does not shoot. The round stays in it, the cross-hair is faint, and the trigger says "No room to shoot" and shoves off whoever is close, at the
+   price of a shove (V).
 
 At rest, running and loading the gun goes upright, or to the belt, as far as it has to. Loading is never refused.
 
@@ -220,7 +223,8 @@ From the middle of the body to a wall of one's own house, in centimetres:
 - **What is asked** is the line the gun would have with room enough, never the one it has just now; otherwise it would go to and fro. Three lines side by side, from the chest over the fist to before the
   muzzle, and a little farther for who walks that way. Down the sights it is the line before the eye.
 - **Windows are open.** The camera goes through no window (`World::house_way`, `Blocks::view`), so the gun does not ask the camera's rules but those of sight, and `World::things_way` for what sight looks
-  past: furniture, frames, treads, open door leaves. From before a window every gun shoots out of it.
+  past: furniture, frames, treads, open door leaves. From before a window every gun shoots out of it: also from its corner, and with the body at the sill (step 3; until 31 December 2026 a long gun
+  was refused at 1 of 9 places there where the way to the zombie was free, and 6 of 10 with the body at the wall).
 - **How it was measured.** `poke` puts the player before things at 227 places (houses in and out, cars, fences, trunks, a hut of one's own), each with one of eight weapons, so 28 for a gun,
   and turns eight ways. A gun is in something in at most 4 of 100 looks, or the check fails (the arms, which are only counted, in up to 7); most of what is left is where the body itself touches an open cupboard or door.
 - **Running up to a wall** the body still leans ahead for some steps where it stops, and a long gun held upright leans with it: up to 12 cm into the wall, for a moment.
@@ -240,6 +244,7 @@ draws it).
 
 - **Drawing only.** Whom and what a blow hits, how hard, and how soon the next one comes is as before: `Survival::strike` and `hack` decide it, by reach and by what is between. A zombie before a wall
   loses as much as one in the open. The knock of a blow that by the rules met nothing is for the player's ears; no zombie comes for it.
+  It waits for the rules' word within the same step (`swing_heard`), so that one blow never knocks twice.
 - **What is asked** is the very pose that would be drawn, tried with the weapon drawn in by none to five sixths and taking the least that is free, by the same three lines as a gun's.
 - **How well.** Of the looks `poke` takes, what one holds was in something at rest in 3 to 14 of 100 and in a blow in 28 to 43, depending on the weapon. Now it is at most 1 at rest and 3 in a blow.
   As it lands a blow is quicker than it can be drawn in: straight at a wall its end is in there by up to 17 cm (the fire axe) for a step.
