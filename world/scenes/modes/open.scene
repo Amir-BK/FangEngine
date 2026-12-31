@@ -4,16 +4,16 @@ origin airfield
 time 07:25
 weather clear
 length 8
-path in 26 -5 up 1.0, 40 -3 up 1.3, 48 0 up 2.0
-path low -30 24 up 10, 40 14 up 12, 95 2 up 19, 240 -30 up 30
-path road 6 -9, 40 -8, 78 -16, 112 -62, 150 -90
-vehicle heli helicopter at -30 24 up 10
+path in 14 -5 up 1.0, 27 -3 up 1.3, 34 0 up 2.0
+path low 8 20 up 9, 60 12 up 12, 95 2 up 18, 240 -30 up 30
+path road 34 -9, 60 -9, 82 -18, 112 -62, 150 -90
+vehicle heli helicopter at 8 20 up 9
 person pilot in heli seat 0
-vehicle car sports at 6 -9
+vehicle car sports at 34 -9
 person driver in car seat 0
-text "FANG ENGINE" at 95 0 face 180 high 9 deep 3.2 paint 236 239 241 from 0 drop 15
-at 0 car drive road speed 90 through
-at 1.4 heli drive low speed 130 through
+text "FANG ENGINE" at 95 0 face 180 high 8 deep 3.0 paint 236 239 241 from 0 drop 14
+at 0.6 car drive road speed 90 through
+at 1.6 heli drive low speed 130 through
 at 1.9 do boom fuel {106 -30}
 at 2.3 do boom fuel {108 28}
 at 3.75 do boom fuel {104 0}
