@@ -69,7 +69,7 @@ impl World {
 }
 
 // How much too long a way over `points` is, in units of its last stretch: a gun drawn back by it has its muzzle free.
-fn wanting(world: &World, points: &[[f64; 3]; 3], near: &Vec<Obstacle>, scratch: &mut Vec<Obstacle>) -> f32 {
+pub(crate) fn wanting(world: &World, points: &[[f64; 3]; 3], near: &Vec<Obstacle>, scratch: &mut Vec<Obstacle>) -> f32 {
     let mut most = short(world, points, near, scratch);
     let d = [points[2][0] - points[1][0], points[2][1] - points[1][1]];
     let len = (d[0] * d[0] + d[1] * d[1]).sqrt();

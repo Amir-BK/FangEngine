@@ -103,13 +103,14 @@ pub struct Fight {
     pub spread: f64,   // see spread_now
     pub ready: f64,    // seconds the figure stays turned to where it struck or shot
     pub swings: u32,
-    met: bool, // the last blow met something (drawing only)
+    pub(crate) met: bool, // the last blow met something (drawing only)
     pub warded: u32, // the zombie that blow is for (its id, 0: none): it does not get its bite in before the blow lands
     pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub near: bool, // beside the open door of a cupboard (survive_leaf.rs)
     pub close: f32, // and how far what is in the hands is drawn in for that, 0..1
     pub room: crate::survive_room::Room, // what room there is ahead for the gun
+    pub swing: crate::survive_swing::Swing, // what the blow under way has come against
     pub held: Option<InHand>,
     pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
@@ -147,7 +148,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { near: false, close: 0.0, room: crate::survive_room::Room::new(), cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { near: false, close: 0.0, room: crate::survive_room::Room::new(), swing: crate::survive_swing::Swing::new(), cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -164,6 +165,7 @@ impl Fight {
 
     // A swing under way comes to nothing: the player got into something.
     pub fn drop_swing(&mut self) {
+        self.swing = crate::survive_swing::Swing::new();
         self.coming = 0.0;
         self.met = false;
         self.swung = 10.0;
@@ -404,6 +406,7 @@ impl Survival {
         self.fight.marks.clear();
         self.fight.blend.reset();
         self.fight.room = crate::survive_room::Room::new();
+        self.fight.swing = crate::survive_swing::Swing::new();
     }
 
     pub fn fight_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom) {
@@ -427,6 +430,7 @@ impl Survival {
         let def = weapon::def(w);
         if w != self.fight.last {
             self.fight.last = w;
+            self.fight.swing = crate::survive_swing::Swing::new();
             self.fight.swung = 10.0;
             self.fight.shot = 10.0;
             self.fight.ready = 0.0;
@@ -480,6 +484,7 @@ impl Survival {
             self.fight.cooldown += def.cooldown;
             self.fight.swung = 0.0;
             self.fight.swings += 1;
+            self.fight.swing = crate::survive_swing::Swing::new();
             self.fight.met = false;
             self.fight.coming = weapon::wind_up(w);
             lands = self.fight.coming <= 0.0;
@@ -572,6 +577,7 @@ impl Survival {
             on: self.fitted.on(w),
             close: self.fight.close,
             give: self.fight.room.give / ch.units_per_metre(),
+            caught: (self.fight.swing.caught, self.fight.swing.at),
         }
     }
 
@@ -580,7 +586,12 @@ impl Survival {
         let def = weapon::def(w);
         let (aside, rise) = self.pointing(s, world, ch, boom, w);
         let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ch.yaw + PI);
-        self.room_ease(w, s.dt as f32, snap);
+        if def.gun || w == weapon::FISTS {
+            self.room_ease(w, s.dt as f32, snap);
+        } else {
+            ch.motion.arms_at(w, self.fight.swung as f32, self.fight.swings, self.fight.shot as f32);
+            self.swing_step(world, ch, (aside, rise), w, s.dt as f32);
+        }
         let holding = self.holding(ch, w);
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);

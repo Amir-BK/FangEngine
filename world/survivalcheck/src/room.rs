@@ -25,7 +25,7 @@ const GUNS: [(u8, &str); 12] = [
     (weapon::GARAND, "garand"),
     (weapon::MOSIN, "mosin"),
 ];
-const FACE: f64 = 57.0; // the outer face of the hut's wall, from its middle
+const FACE: f64 = 62.0; // the outer face of the hut's wall, from its middle
 
 fn shoots(g: &mut Game, w: u8) -> bool {
     let s = survival_mut(g);
@@ -52,7 +52,7 @@ pub fn run(c: &mut Check) {
     for (w, name) in GUNS.iter() {
         let mut out = 0;
         for d in [14.0, 18.0, 24.0, 32.0] {
-            put(&mut g, x - FACE + 5.0 + d, y, -1.0, 0.0);
+            put(&mut g, x - 52.0 + d, y, -1.0, 0.0);
             arm(&mut g, *w);
             g.sights_on = true;
             raise(&mut g);
@@ -113,7 +113,7 @@ pub fn run(c: &mut Check) {
         c.line((0..3).all(|n| far[n] < near[n]) && near[0] <= near[1] && near[1] < 1.0e8 && near[2] < 1.0e8, &format!("{}: from the wall it shoots at {} cm, is at the shoulder at {} and is looked along at {}", name, cm(near[0]), cm(near[1]), cm(near[2])));
         c.line(deep < 1.0, &format!("{}: its muzzle stays out of the wall ({:.0} cm)", name, deep * 3.0));
         c.line(turns == 0, &format!("{}: it does not go to and fro before the wall ({})", name, turns));
-        // walking up to the wall, aimed, and back
+        // running up to the wall, aimed: who stops there still leans ahead for some steps, and a long gun held upright leans with them
         put(&mut g, x, y - FACE - 90.0, 0.0, 1.0);
         let (mut deep, mut turns) = (-1.0e9f64, 0);
         let mut full = false;
@@ -125,6 +125,6 @@ pub fn run(c: &mut Check) {
                 deep = deep.max(h.muzzle()[1] - (y - FACE));
             }
         }
-        c.line(deep < 3.0 && turns <= 1, &format!("{}: nor walking up to it ({:.0} cm, {} turns); it can come back {:.0} cm", name, deep * 3.0, turns, survive_held::most(*w) * 100.0));
+        c.line(deep < 4.2 && turns <= 1, &format!("{}: running up to it, it is in the wall by {:.0} cm at most ({} turns); it can come back {:.0} cm", name, deep * 3.0, turns, survive_held::most(*w) * 100.0));
     }
 }

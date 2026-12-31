@@ -33,7 +33,7 @@ layer survival
 animal beast blocks boar cellways crow deer fauna_sim flock fox frames gables horde invwin onslaught posecache rabbit shelves splinters stagefile standin storeys swarm throng walker wildlife wolf
 survive survive_bag survive_blast survive_blaze survive_break survive_build survive_camp survive_collapse survive_course survive_craft survive_crash survive_crate survive_debris survive_director survive_doors survive_fight survive_fire
 survive_fit survive_foes survive_fortify survive_harm survive_rush survive_haunt survive_held survive_hide survive_loot survive_lying survive_night survive_npccome survive_npcday
-survive_npceyes survive_npchands survive_npcs survive_npcways survive_ownsiege survive_peek survive_plough survive_mend survive_raise survive_room survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady
+survive_npceyes survive_npchands survive_npcs survive_npcways survive_ownsiege survive_peek survive_plough survive_mend survive_raise survive_room survive_rooms survive_rounds survive_sights survive_signal survive_sill survive_stalk survive_steady survive_swing
 survive_timber survive_warn survive_window survive_leaf survive_within
 
 # The game that puts it all together, its keys, its sounds, and the editor.

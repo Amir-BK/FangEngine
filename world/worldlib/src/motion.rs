@@ -842,6 +842,21 @@ impl Character {
         (p, held)
     }
 
+    // Where the right fist and the haft of a weapon would be (game units; x, height, y the haft) with the hands as `arms`: tried, not kept.
+    pub(crate) fn haft_as(&mut self, arms: crate::reach::Overlay) -> Option<([f64; 3], Vec3)> {
+        let kept = self.arms;
+        self.arms = arms;
+        let (p, held) = self.motion_pose();
+        self.arms = kept;
+        let held = held?;
+        let (wrist, turned) = crate::reach::bone_frame(&self.skel, &p, crate::reach::HAND_R);
+        let fist = wrist + turned.rotate(Vec3::new(0.0, 1.0, 0.0)) * crate::reach::PALM;
+        let (turn, tip, roll) = self.motion.tip();
+        let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI + turn).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
+        let at = q.rotate(fist) * self.units_per_metre();
+        Some(([self.x + at.x as f64, self.y + at.z as f64, self.drawn_z() + at.y as f64], q.rotate(held.haft).normalized()))
+    }
+
     // The pose on land, with all the layers.
     fn land_pose(&self) -> (Pose, Option<Held>) {
         let mut p = self.gait_pose();

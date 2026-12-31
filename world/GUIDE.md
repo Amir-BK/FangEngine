@@ -459,6 +459,7 @@ rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the windo
 
 **Close to a wall** a gun needs room: it comes back to the hip and still shoots, but one does not look down its sights; closer still it goes upright and does not shoot, and the
 screen says so. Step back, take a shorter gun, or shoot out of the window.
+A bat, an axe or a knife is held closer there, and a blow that meets the wall stops and bounces back; it wears the wall, or hits who is before it, as ever.
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
 much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.

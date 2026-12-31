@@ -44,6 +44,7 @@ pub struct Holding {
     pub on: [Option<ItemId>; SLOTS], // what is fitted to the gun
     pub close: f32, // 0..1, no room ahead (`drawn_in`, survive_room.rs): held upright by the shoulder
     pub give: f32, // model metres a gun comes back for want of room ahead (survive_room.rs)
+    pub caught: (f32, f32), // seconds since a blow was stopped by something solid, below 0: it was not; and where in its way (survive_swing.rs)
 }
 
 // Beside the open door of a cupboard (`near`) what is in the hands is drawn in, and let out again after it: Holding::close from that of the
@@ -658,7 +659,8 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         // read a step ahead: the knife counts in the step of the click, so it is out by the third
         let since = h.swung + 1.0 / 60.0;
         arms.key = Some(if striking(&h) {
-            strikes::blow(h.weapon, h.swings, since, h.met)
+            let k = if h.caught.0 >= 0.0 { strikes::bounced(h.weapon, h.swings, h.caught.1, h.caught.0) } else { strikes::blow(h.weapon, h.swings, since, h.met) };
+            if h.close > 0.0 { k.towards(&strikes::close(h.weapon), h.close) } else { k }
         } else {
             rig::swayed(&strikes::ready(h.weapon, h.sprint).towards(&strikes::close(h.weapon), smooth(h.close)), h.time, h.phase, (h.speed / 185.0).max(0.0).min(1.3))
         });
@@ -668,6 +670,9 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
 
 // Is a blow of a weapon under way?
 pub fn striking(h: &Holding) -> bool {
+    if h.caught.0 >= 0.0 {
+        return strikes::stopped(h.caught.0);
+    }
     !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.weapon, h.swung, h.met) * strikes::pace(h.weapon) + strikes::land(h.weapon) < strikes::length(h.weapon, h.swings)
 }
 

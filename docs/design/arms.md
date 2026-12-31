@@ -211,11 +211,11 @@ From the middle of the body to a wall of one's own house, in centimetres:
 
 | | shoots from | at the shoulder from | sights from |
 |---|---|---|---|
-| Pistol | 65 | 87 | 80 |
-| Submachine gun | 72 | 80 | 110 |
-| AK | 87 | 95 | 132 |
-| Shotgun | 95 | 110 | 140 |
-| Mosin | 110 | 132 | 162 |
+| Pistol | 42 or nearer (the body stops at 36) | 72 | 65 |
+| Submachine gun | 57 | 65 | 95 |
+| AK | 72 | 80 | 117 |
+| Shotgun | 80 | 95 | 125 |
+| Mosin | 95 | 117 | 147 |
 
 - **What is asked** is the line the gun would have with room enough, never the one it has just now; otherwise it would go to and fro. Three lines side by side, from the chest over the fist to before the
   muzzle, and a little farther for who walks that way. Down the sights it is the line before the eye.
@@ -223,8 +223,27 @@ From the middle of the body to a wall of one's own house, in centimetres:
   past: furniture, frames, treads, open door leaves. From before a window every gun shoots out of it.
 - **How it was measured.** `poke` puts the player before things at 227 places (houses in and out, cars, fences, trunks, a hut of one's own), each with one of eight weapons, so 28 for a gun,
   and turns eight ways. A gun is in something in at most 4 of 100 looks, or the check fails (the arms, which are only counted, in up to 7); most of what is left is where the body itself touches an open cupboard or door.
-- **Not there:** lying down; what one strikes with (a swing still goes through a wall it does not hit); survivors, the squad, bots and other players, whose guns are held as before; a wall of bare
+- **Running up to a wall** the body still leans ahead for some steps where it stops, and a long gun held upright leans with it: up to 12 cm into the wall, for a moment.
+- **Not there:** lying down; survivors, the squad, bots and other players, whose guns are held as before; a wall of bare
   studs, which one shoots through as before.
+
+## A swing meets a wall
+
+A bat went through the wall one stood before and came out of it on the other side. What the player strikes with now stops there and bounces back, as in Dark Souls III and Mordhau:
+`worldlib/src/survive_swing.rs`, with the poses in `strikes.rs`. Checks: `swing` and `poke` of `survivalcheck`, "swung without room" of `posecheck` (`bash tools/pose-sheet.sh bat stop`
+draws it).
+
+1. **At rest** it is drawn in towards the shoulder, as far as it has to be.
+2. **While a blow comes round** it is drawn in the same way, only quicker.
+3. **Once the blow has landed**, what is still in something solid stops there as long as a blow that hit somebody does, goes back the way it came, and home. It is heard, by what the thing is made of,
+   also where the rules had the blow meet nothing (a wall to the side, or just out of reach).
+
+- **Drawing only.** Whom and what a blow hits, how hard, and how soon the next one comes is as before: `Survival::strike` and `hack` decide it, by reach and by what is between. A zombie before a wall
+  loses as much as one in the open. The knock of a blow that by the rules met nothing is for the player's ears; no zombie comes for it.
+- **What is asked** is the very pose that would be drawn, tried with the weapon drawn in by none to five sixths and taking the least that is free, by the same three lines as a gun's.
+- **How well.** Of the looks `poke` takes, what one holds was in something at rest in 3 to 14 of 100 and in a blow in 28 to 43, depending on the weapon. Now it is at most 1 at rest and 3 in a blow.
+  As it lands a blow is quicker than it can be drawn in: straight at a wall its end is in there by up to 17 cm (the fire axe) for a step.
+- **Not there:** fists and shoves; lying down; survivors, the squad, bots and other players, who swing as before.
 
 ## As built: the weapons
 

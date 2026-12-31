@@ -56,6 +56,7 @@ mod mend;
 mod leaves;
 mod poke;
 mod room;
+mod swing;
 mod sills;
 mod warn;
 mod place_tower;
@@ -162,6 +163,7 @@ fn main() {
     if part("leaves") { leaves::run(&mut c); }
     if part("poke") { poke::run(&mut c); }
     if part("room") { room::run(&mut c); }
+    if part("swing") { swing::run(&mut c); }
     if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }

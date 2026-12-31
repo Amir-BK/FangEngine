@@ -17,16 +17,6 @@ const WAYS: usize = 6;
 const WAY: [&str; WAYS] = ["at rest", "aimed", "reloading", "a blow", "on back", "sights"];
 const THINGS: [&str; 8] = ["house wall", "shut door", "furniture, frame, open door", "own wall", "car", "fence", "trunk, rock", "other"];
 
-fn haft(w: u8) -> f32 {
-    match w {
-        weapon::BAT => 0.7,
-        weapon::HATCHET => 0.33,
-        weapon::FIRE_AXE => 0.66,
-        weapon::SLEDGE => 0.68,
-        _ => 0.22,
-    }
-}
-
 // Where the way from a to b first comes into something solid (0..1), and what that is; 2 if nowhere.
 fn into(g: &Game, a: [f64; 3], b: [f64; 3], near: &Vec<Obstacle>) -> (f64, usize) {
     let mut best = (2.0f64, 7usize);
@@ -72,7 +62,7 @@ fn poked(g: &mut Game, w: u8, near: &Vec<Obstacle>) -> [(f64, usize); 2] {
     let upm = g.ch.units_per_metre() as f64;
     if let Some(h) = survival(g).fight.held {
         let f = h.forward.normalized();
-        let far = haft(w) as f64 * upm;
+        let far = worldlib::strikes::long(w) as f64 * upm;
         let end = if weapon::def(w).gun { h.muzzle() } else { [h.at[0] + f.x as f64 * far, h.at[1] + f.z as f64 * far, h.at[2] + f.y as f64 * far] };
         // (from the chest, so that a fist beyond the wall already counts with all it holds)
         lines[1].push(vec![[x, y, h.at[2].max(g.ch.z + 20.0)], h.at, end]);
@@ -308,6 +298,12 @@ pub fn run(c: &mut Check) {
     for k in (0..HELD.len()).filter(|&k| weapon::def(HELD[k]).gun) {
         for w in [0, 1, 2, 5] {
             c.line(t.held[k][w] * 25 <= t.looks[k][w], &format!("{} {}: in something in {} of {} looks", NAMES[k], WAY[w], t.held[k][w], t.looks[k][w]));
+        }
+    }
+    // and what one strikes with is drawn in, and stopped (survive_swing.rs)
+    for k in (0..HELD.len()).filter(|&k| !weapon::def(HELD[k]).gun) {
+        for w in [0, 3] {
+            c.line(t.held[k][w] * 20 <= t.looks[k][w], &format!("{} {}: in something in {} of {} looks", NAMES[k], WAY[w], t.held[k][w], t.looks[k][w]));
         }
     }
     c.line(t.bare[0] > 20 && t.bare[1] == 0, &format!("where the figure is not drawn nothing it holds hangs in the air ({} of {} looks)", t.bare[1], t.bare[0]));

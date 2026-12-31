@@ -155,6 +155,38 @@ pub fn clock(w: u8, since: f32, met: bool) -> f32 {
     if since < STOP { MEET + since * STOPPED } else { t - STOP * (1.0 - STOPPED) }
 }
 
+// How far it reaches from the fist, model metres.
+pub fn long(w: u8) -> f32 {
+    match w {
+        weapon::BAT | weapon::NAIL_BAT => 0.7,
+        weapon::SPEAR => 0.85,
+        weapon::HATCHET => 0.33,
+        weapon::FIRE_AXE => 0.66,
+        weapon::SLEDGE => 0.68,
+        weapon::CROWBAR => 0.58,
+        weapon::MACHETE => 0.5,
+        _ => 0.22,
+    }
+}
+
+// A blow that was stopped by something solid (survive_swing.rs) stays there for as long as one that met something, and then goes back the
+// way it came, to where it began to come forward, and from there to how the weapon is held ready.
+const BACK: f32 = 0.34;
+const CAME: f32 = -0.028; // (the end of the wind-up in all the keys)
+pub const PAST: f32 = 0.12; // from here on it is on its way home already, and is not stopped any more
+
+pub fn stopped(since: f32) -> bool {
+    since < STOP + BACK
+}
+
+// `at`: where in its way it was stopped, so many seconds `since`.
+pub fn bounced(w: u8, n: u32, at: f32, since: f32) -> Key {
+    let u = ((since - STOP) / BACK).max(0.0).min(1.0);
+    let home = ((u - 0.4) / 0.6).max(0.0);
+    // (off at speed, and slowly home)
+    moment(keys(w, n), at + (CAME - at) * (1.0 - (1.0 - u) * (1.0 - u))).towards(&ready(w, false), home * home * (3.0 - 2.0 * home))
+}
+
 pub fn blow(w: u8, n: u32, since: f32, met: bool) -> Key {
     moment(keys(w, n), clock(w, since, met))
 }
