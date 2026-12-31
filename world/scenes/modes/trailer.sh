@@ -33,8 +33,9 @@ for slot; do case $slot in
   R5) Z='zombies 40; zombies 40; zombies 40'
       played R5 $M/r5-horde.keys.json 30 0 50.45 56.6 $ROYALE FANG_ROYALE_ZOMBIES=1 \
         "FANG_CMD=at 2355; heal; give ak; give ammo762 300; at 2420; $Z; at 2520; heal; at 2560; heal; zombies 40; at 2620; heal; at 2680; heal; zombies 40; at 2740; heal; at 2800; heal" ;;
+  # (an airlift slot holds the GPU about 7 minutes: build/one.sh takes a lock older than 6 for a dead one)
   A1) idle 213; played A1 build/idle.json 30 199.4 0 0 "FANG_CMD=airlift deliver auto" ;;
   A1-b) idle 213; played A1-b build/idle.json 30 191.5 0 0 "FANG_CMD=airlift deliver auto" ;;
-  A2) idle 307; played A2 build/idle.json 30 72 0 0 "FANG_CMD=airlift fetch auto" ;;
+  A2) idle 307; played A2 build/idle.json 30 71.28 0 0 "FANG_CMD=airlift fetch auto" ;;
   *) echo "trailer: no slot $slot" >&2; exit 2 ;;
 esac; done
