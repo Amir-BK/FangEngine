@@ -1,0 +1,72 @@
+patch voice
+about A throat: folds that open unevenly, a second pair above them that growls, breath, and a mouth of four resonances that opens and
+about closes again. Everything varies from one call to the next.
+once  2.8
+
+knob  pitch      88   Hz   40..500  Where the voice lies
+knob  rise       0.25      -0.5..2  How far it rises on the way
+knob  fall       0.25      -0.5..0.9    and how much lower it ends
+knob  long       1.5  s    0.15..2.2    How long a call is
+knob  onset      0.22 s    0.005..0.8   How gently it begins
+knob  rough      0.5       0..1     Unsteady folds
+knob  growl      0.4       0..1     The second pair: an octave of gravel under it
+knob  breath     0.3       0..2     Air that slips through
+knob  open       0.5       0..1     How far the mouth opens in the middle
+knob  throat     1         0.7..1.8 Size: above 1 is a smaller body
+knob  strain     1.5       0.5..8   How hard it presses
+knob  rasp       0.2       0..1     Wet rattle at the end of the breath
+knob  level      1         0..4     Loudness
+
+t       = clock
+own     = chance  low=0.86 high=1.18 seed=11
+slower  = chance  low=0.8 high=1.25 seed=12
+wider   = chance  low=0.7 high=1.3 seed=13
+other   = chance  low=0.85 high=1.18 seed=14
+len     = long*slower
+lean    = chance  low=0.6 high=1.7 seed=15
+u       = clamp(t/len, 0, 1)
+v       = pow(u, lean)               # the top of the call comes early in one and late in the next
+arch    = 4*v*(1-v)
+
+# pitch: up and down over the call, a slow waver, and folds that do not close twice alike
+waver   = drift   seconds=0.13 seed=3
+roams   = drift   seconds=0.4 seed=7
+jitter  = drift   seconds=0.006 seed=4
+bend    = 1 + rise*arch*wider - fall*u
+f       = max(25, pitch*own*bend*(1+0.05*waver+rough*(0.13*roams+0.2*jitter)))
+buzz    = saw     hz=f
+edge    = pulse   hz=f width=0.18+0.1*arch
+under   = pulse   hz=0.5*f*(1+0.04*waver) width=0.4
+beats   = lowpass in=under hz=4*f q=0.6
+fry     = drift   seconds=0.012 seed=8
+gate    = 1 - growl*(0.48+0.48*beats)*clamp(0.8+0.5*fry,0,1)
+folds   = gate*(0.7*buzz+0.45*edge)
+
+# breath: loudest while the folds stand open
+air     = noise   seed=5
+puffs   = lowpass in=air hz=5200 q=0.6
+blows   = breath*puffs*(0.55+0.45*gate)*(1+0.5*buzz)
+wet     = grains  rate=38*rasp*(0.25+u) hz=1300 spread=0.6 length=0.016 thump=0.8 seed=6
+
+source  = lowpass in=folds hz=1500+2500*arch q=0.6
+all     = source + 0.8*blows + 0.6*wet
+
+# the mouth: oo, to ah as far as it opens, and back to uh
+mouth   = open*wider*(0.25+0.75*arch)
+f1      = throat*other*(300+520*mouth+45*roams)
+f2      = throat*(820+520*mouth*other+110*roams+50*waver)
+f3      = throat*other*2380
+f4      = throat*3350
+m1      = bandpass in=all hz=f1 q=5
+m2      = bandpass in=all hz=f2 q=7
+m3      = bandpass in=all hz=f3 q=8
+m4      = bandpass in=all hz=f4 q=8
+chest   = lowpass  in=source hz=230*throat q=0.7
+tract   = 1.5*m1 + 1.1*m2 + 0.5*m3 + 0.3*m4 + 0.25*chest
+pressed = drive    in=tract*strain amount=1
+
+voiced  = envelope attack=onset hold=max(0,len-onset-0.2) decay=0.5
+swells  = 0.75 + 0.25*arch + 0.12*waver
+whole   = 0.9*level*voiced*swells*pressed/pow(strain,0.5)
+ends    = envelope hold=2.45 decay=0.6
+out     = highpass in=whole*ends hz=55

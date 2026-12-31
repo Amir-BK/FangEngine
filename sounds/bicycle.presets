@@ -1,0 +1,8 @@
+preset ride
+label A bicycle
+
+preset rusty
+label A rusty one
+tick 1.2
+chain 1.5
+squeak 0.18

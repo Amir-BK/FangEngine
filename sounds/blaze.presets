@@ -1,0 +1,9 @@
+preset house
+label A house burns
+level 0.6
+
+preset open
+label A fire out of doors
+roar 0.6
+falls 0
+level 0.8

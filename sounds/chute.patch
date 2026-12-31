@@ -1,0 +1,49 @@
+patch chute
+about The sounds of a parachute that are played once: the pull, the crack as the canopy fills, and the landing under it.
+once  1.2
+
+in    hard      0.5       0..1     How hard the landing was
+
+knob  crack     0         0..3     The cloth snapping full
+knob  whump     0         0..3     The air it takes all at once
+knob  thud      0         0..3     Boots and body meet the ground
+knob  gear      0         0..3     The buckles and the harness
+knob  level     1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.9 high=1.12 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+
+# the crack: two snaps close together, and the cloth ringing after
+snap1   = envelope attack=0.004 decay=0.04
+snap2   = envelope at=0.07*vary attack=0.004 decay=0.06
+snaps   = bandpass in=white*(snap1+0.7*snap2) hz=1500*vary q=0.6
+bite    = highpass in=other*snap1 hz=2000
+cloth   = envelope at=0.02 attack=0.02 decay=0.28
+shaking = sine     hz=17*vary
+ripple  = bandpass in=white*cloth*(0.55+0.45*shaking) hz=850*vary q=0.9
+cracks  = 2.4*snaps + 0.9*bite + 0.9*ripple
+
+# the whump under it
+blowin  = envelope attack=0.012 decay=0.22
+low     = sine     hz=62*vary*(1+0.6*pow(0.01,t/0.2))
+puffed  = lowpass  in=other*blowin hz=260
+whumps  = blowin*low + 1.4*puffed
+
+# the landing: a thud that is deeper and louder the harder, the grass under it, the gear after it
+hit     = envelope attack=0.002 decay=0.11+0.1*hard
+boom    = sine     hz=vary*(88-30*hard)*(1+0.8*pow(0.001,t/0.09))
+soil    = lowpass  in=white*hit hz=500+900*hard
+thuds   = (0.45+0.55*hard)*(hit*boom + 1.3*soil)
+clink1  = envelope at=0.035 attack=0.001 decay=0.03
+clink2  = envelope at=0.13*vary attack=0.001 decay=0.04
+metal1  = bandpass in=other*(clink1+0.7*clink2) hz=2700*vary q=12
+rustle  = envelope at=0.05 attack=0.05 decay=0.2
+webbing = bandpass in=white*rustle hz=1400*vary q=1.2
+gears   = (0.4+0.6*hard)*(3*metal1 + 0.6*webbing)
+
+ends    = envelope hold=0.9 decay=0.3
+whole   = level*ends*(crack*cracks + whump*whumps + thud*thuds + gear*gears)
+warm    = drive    in=whole amount=1.2
+out     = highpass in=warm hz=28

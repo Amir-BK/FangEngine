@@ -1,0 +1,75 @@
+patch fauna
+about Voices and cues of island wildlife: stag bark, fox yip, wolf howl, boar grunt, crow caw, and cooking sizzle.
+once  2.2
+
+knob  bark    0   0..2   Red deer alarm bark
+knob  yip     0   0..2   Sharp fox yip
+knob  howl    0   0..2   Long timber wolf howl
+knob  grunt   0   0..2   Low wild boar grunt/snort
+knob  caw     0   0..2   Raspy crow caw
+knob  sizzle  0   0..2   Campfire meat sizzle
+knob  level   1   0..4   Loudness
+
+t       = clock
+vary    = chance   low=0.90 high=1.12 seed=17
+white   = noise    seed=3
+waver   = drift    seconds=0.14 seed=5
+
+# stag: short nasal bark
+stag_e  = envelope attack=0.015 hold=0.08 decay=0.22
+stag_f  = 210*vary*(1-0.25*clamp(t/0.3,0,1))
+stag_s  = saw      hz=stag_f
+stag_in = stag_s + 0.35*white
+stag_b  = bandpass in=stag_in hz=680*vary q=3.2
+stag_v  = stag_e * stag_b
+
+# fox: high double-yip
+yip_1   = envelope attack=0.008 hold=0.04 decay=0.12
+yip_2   = envelope at=0.20 attack=0.008 hold=0.03 decay=0.11
+yip_e   = yip_1 + 0.75*yip_2
+yip_f   = 820*vary*(1+0.35*clamp(t/0.15,0,1)-0.3*clamp(t/0.35,0,1))
+yip_s   = saw      hz=yip_f
+yip_in  = yip_s + 0.25*white
+yip_b   = bandpass in=yip_in hz=1650*vary q=3.8
+yip_v   = yip_e * yip_b
+
+# wolf: rising and falling long breathy howl
+u_h     = clamp(t/1.8,0,1)
+arch_h  = 4*u_h*(1-u_h)
+howl_e  = envelope attack=0.22 hold=1.1 decay=0.65
+howl_f  = max(140,290*vary*(1+0.55*arch_h+0.04*waver))
+howl_si = sine     hz=howl_f
+howl_sa = saw      hz=howl_f
+howl_in = 0.65*howl_si + 0.35*howl_sa + 0.25*white
+howl_b  = bandpass in=howl_in hz=howl_f*2.2 q=4.5
+howl_v  = howl_e * howl_b
+
+# boar: low guttural snort/grunt
+boar_e  = envelope attack=0.02 hold=0.16 decay=0.26
+boar_f  = 78*vary*(1-0.2*clamp(t/0.4,0,1)+0.1*waver)
+boar_s  = saw      hz=boar_f
+boar_in = boar_s + 0.6*white
+boar_lp = lowpass  in=boar_in hz=340*vary q=1.1
+boar_dr = boar_e * boar_lp * 1.4
+boar_v  = drive    in=boar_dr amount=1.0
+
+# crow: raspy caw burst
+crow_1  = envelope attack=0.015 hold=0.10 decay=0.16
+crow_2  = envelope at=0.34 attack=0.015 hold=0.08 decay=0.14
+crow_e  = crow_1 + 0.8*crow_2
+crow_f  = 420*vary*(1-0.18*waver)
+crow_s  = saw      hz=crow_f
+crow_in = crow_s + 0.55*white
+crow_b  = bandpass in=crow_in hz=1350*vary q=2.6
+crow_v  = crow_e * crow_b
+
+# sizzle: crackling campfire meat
+siz_e   = envelope attack=0.05 hold=1.25 decay=0.45
+siz_pop = grains   rate=42 hz=3400 spread=0.55 length=0.012 thump=0.2 seed=9
+siz_hi  = highpass in=white hz=2600
+siz_v   = siz_e * (0.45*siz_hi + 0.55*siz_pop)
+
+ends    = envelope hold=1.95 decay=0.24
+mix     = bark*stag_v + yip*yip_v + howl*howl_v + grunt*boar_v + caw*crow_v + sizzle*siz_v
+all     = level*ends*mix
+out     = highpass in=all hz=55

@@ -1,0 +1,42 @@
+patch bicycle
+about A bicycle one rides: the pawls of the freewheel ticking while it rolls and nobody pedals, the chain while somebody does, and on
+about a rusty one a squeak with every turn of the cranks. The tyres are tyres.patch, the wind in the ears is wind.patch.
+
+in    speed      0    m/s  0..20   smooth 50 ms   Along the ground, forward
+in    pedal      0         0..4    smooth 40 ms   Turns of the cranks a second; 0 when the feet rest
+
+knob  tick      1         0..3     The freewheel
+knob  chain     1         0..3     The chain on its wheels
+knob  squeak    0         0..3     A dry bearing, once a turn of the cranks
+knob  level     1         0..4     Loudness
+
+white   = noise   seed=1
+other   = noise   seed=2
+
+# the freewheel: a pawl falls so often as the wheel goes, a click that rings a moment
+coasts  = clamp(1-pedal*12, 0, 1)
+moves   = clamp(speed*1.6-0.1, 0, 1)
+clicks  = pulse    hz=speed*5.6 width=0.035
+tock    = bandpass in=white*clicks hz=4200 q=3
+tock2   = bandpass in=white*clicks hz=1900 q=4
+ticks   = tick*coasts*moves*(1.5*tock + 0.6*tock2)
+
+# the chain: a soft run of small touches, the harder stroke of each leg in it
+turns   = clamp(pedal*2.5, 0, 1)
+legs    = sine     hz=2*pedal
+links   = grains   rate=min(60,44*pedal) hz=1700 spread=0.4 length=0.016 seed=3
+whirr   = bandpass in=other hz=900+180*pedal q=1.4
+soft    = lowpass  in=links hz=2600
+chains  = chain*turns*(0.8+0.2*legs)*(0.5*soft + 0.07*whirr)
+
+# the squeak: a note that rises and breaks off, at one place of the turn
+once_round = pulse hz=pedal width=0.16
+swells  = lowpass  in=once_round hz=9
+waver   = drift    seconds=0.05 seed=4
+high    = sine     hz=1900+70*waver
+higher  = sine     hz=3710+120*waver
+squeaks = squeak*turns*swells*swells*(high + 0.35*higher)
+
+dry     = level*(0.028*ticks + 0.26*chains + 0.05*squeaks)
+top     = highpass in=dry hz=250
+out     = limiter  in=top at=0.5

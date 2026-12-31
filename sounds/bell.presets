@@ -1,0 +1,9 @@
+preset bell
+label Bicycle bell
+ring 1
+level 0.9
+
+preset clatter
+label A bicycle falls
+clatter 1
+level 0.8

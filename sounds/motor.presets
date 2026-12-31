@@ -1,0 +1,80 @@
+preset car
+label Car, 1.8 litre four
+layout inline
+cylinders 4
+rough 0.3
+pipe_len 2.4
+silencer 0.6
+box_hz 95
+box 1.1
+level 0.8
+
+preset pickup
+label Pickup, 5 litre V8
+layout v8
+cylinders 8
+rough 0.45
+bite 0.7
+runners 0.8
+pipe_len 3.2
+ring 0.55
+silencer 0.4
+box_hz 110
+box 0.9
+intake 0.5
+pops 0.45
+level 0.75
+
+preset aeroplane
+label An-2, nine-cylinder radial and four blades
+layout radial
+cylinders 9
+rough 0.45
+bite 0.8
+runners 2
+pipe_len 1.2
+ring 0.35
+silencer 0.15
+box_hz 140
+box 0.5
+gas 0.8
+intake 0.15
+valves 0.08
+pops 0.15
+prop 0.8
+level 0.75
+
+preset outboard
+label Outboard: two cylinders and a short pipe that ends in the water
+layout inline
+cylinders 2
+rough 0.45
+bite 0.65
+runners 0.2
+pipe_len 0.8
+ring 0.35
+silencer 0.45
+box_hz 160
+box 0.9
+gas 1.2
+intake 0.3
+valves 0.03
+pops 0.2
+level 0.7
+
+preset ferry
+label The ferry: an old six-cylinder diesel under a steel deck
+layout inline
+cylinders 6
+rough 0.35
+bite 0.5
+runners 0.5
+pipe_len 3.4
+ring 0.45
+silencer 0.6
+box_hz 70
+box 1.2
+gas 0.6
+intake 0.2
+valves 0.1
+level 0.75

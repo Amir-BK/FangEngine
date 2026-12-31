@@ -1,0 +1,140 @@
+patch blast
+about What explodes and what is thrown: the crack and thump of a blast with its tail and the bits that fall after it, a gas bottle's
+about rush before it goes, the pin of a grenade, a thing that strikes the ground, a charge that beeps, a fuse that hisses, and the ears after.
+once  7
+
+in    far        0         0..1         How far off: the crack goes, what is left is low and long
+in    walls      0         0..1         Among walls: a shorter tail, its first echoes, more that rattles down
+in    hard       0.5       0..1         How hard a thing strikes what it strikes
+
+knob  size       0.5       0..1         Deeper and longer
+knob  crack      0         0..3         The sharp front of a blast
+knob  thump      0         0..3         What is felt more than heard
+knob  tail       0         0..3         The rumble after
+knob  rattle     0         0..3         Earth and bits coming down
+knob  whoosh     0         0..3         The rush of gas before it goes,
+knob  lead       0         s    0..0.5  and so long before
+knob  fire       0         0..3         The fire that stands after
+knob  pin        0         0..3         Pin and lever
+knob  strike     0         0..3         A thing on the ground: a thud, and a clink when it is hard
+knob  set        0         0..3         Set down: a soft knock and a click
+knob  beep       0         0..3         A dry beep
+knob  hiss       0         0..3         A burning fuse,
+knob  whistle    0         0..3         and the thin whistle over it
+knob  ears       0         0..3         The high tone in stunned ears
+knob  level      1         0..4         Loudness
+
+t       = clock
+since   = max(0, t-lead)
+came    = clamp((t-lead)/0.002, 0, 1)
+vary    = chance    low=0.93 high=1.08 seed=1
+white   = noise     seed=2
+other   = noise     seed=3
+third   = noise     seed=4
+uneven  = drift     seconds=0.06 seed=5
+slow    = drift     seconds=0.25 seed=6
+
+# what of the top comes through
+bright  = 9000*pow(0.045, far)
+
+# the crack: a very short tearing burst, and a broader one
+k1      = envelope  at=lead attack=0.001 decay=0.05
+k2      = envelope  at=lead attack=0.002 decay=0.11+0.12*size
+split   = highpass  in=white*k1 hz=1400 q=0.7
+tear    = bandpass  in=other*k2 hz=(900-350*size)*vary q=0.6
+sharp   = (1-far)*(1.3*split+1.7*tear)
+# among walls it comes back twice at once
+e1      = envelope  at=lead+0.035*vary attack=0.001 decay=0.06
+e2      = envelope  at=lead+0.082*vary attack=0.001 decay=0.09
+back    = bandpass  in=third*(0.7*e1+0.5*e2) hz=1100 q=0.8
+cracked = crack*(sharp+walls*(1-0.6*far)*back)
+
+# the thump: a low note that drops, and the air that is pushed
+low     = sine      hz=vary*(58-24*size)*(1+1.7*pow(0.001,since/0.12))
+blow1   = envelope  at=lead attack=0.004 decay=0.45+0.55*size
+push    = envelope  at=lead attack=0.003 decay=0.3+0.3*size
+air     = lowpass   in=third*push hz=190-70*size q=0.9
+thumped = thump*(1.1*low*blow1+3.2*air)
+
+# the tail: a rumble that dies, shorter among walls, longer from far off
+long    = (1.1+1.9*size)*(1-0.55*walls)*(1+0.6*far)
+roll    = envelope  at=lead attack=0.02+0.2*far decay=long
+rumble  = lowpass   in=white*roll hz=(260+900*(1-far))*(1+0.25*slow)*(1-0.3*size) q=0.7
+deeper  = lowpass   in=other*roll hz=90 q=1.1
+tailed  = tail*(1.3*rumble*(1+0.5*uneven)+2.4*deeper)
+
+# what comes down again
+fell    = envelope  at=lead+0.25 attack=0.18 hold=0.2 decay=0.7+0.7*size
+stones  = grains    rate=26+30*walls hz=1500 spread=0.9 length=0.014 thump=0.6 seed=7
+fine    = grains    rate=90 hz=4200 spread=0.5 length=0.006 seed=8
+rattled = rattle*(1-far)*(1+0.8*walls)*fell*(0.85*stones+0.3*fine)
+
+# gas: it rushes out and takes
+rush    = envelope  attack=lead+0.02 hold=0.02 decay=0.12
+gush    = bandpass  in=third*rush hz=260+4200*min(t,0.5) q=1.1
+rushed  = whoosh*(1-0.5*far)*1.6*gush
+
+# and burns
+burns   = envelope  at=lead+0.05 attack=0.1 hold=0.5 decay=1.6
+flames  = lowpass   in=other*burns hz=520*(1+0.4*uneven) q=0.8
+spits   = grains    rate=40 hz=2600 spread=0.8 length=0.008 thump=0.4 seed=9
+burnt   = fire*(1-0.6*far)*(1.1*flames*(1+0.8*uneven)+0.25*spits*burns)
+
+# the pin comes out, a small ring, and the lever springs
+p1      = envelope  at=0.01 attack=0.001 decay=0.02
+p2      = envelope  at=0.09 attack=0.001 decay=0.03
+p3      = envelope  at=0.19 attack=0.001 decay=0.05
+tick    = bandpass  in=white*(p1+0.6*p2) hz=4300*vary q=5
+spring  = sine      hz=2750*vary
+ping    = spring*p3
+catch   = bandpass  in=other*p3 hz=1700 q=3
+pinned  = pin*(1.5*tick+0.22*ping+1.2*catch)
+
+# a thing strikes: a dull thud, and iron rings when it strikes hard
+d1      = envelope  attack=0.002 decay=0.09
+dull    = lowpass   in=white*d1 hz=300+500*hard q=1
+knock   = sine      hz=130*vary*(1+0.8*pow(0.001,t/0.03))
+i1      = envelope  attack=0.001 decay=0.05+0.09*hard
+iron1   = sine      hz=1870*vary
+iron2   = sine      hz=3120*vary
+struck  = strike*(0.35+0.65*hard)*(2.2*dull+0.5*knock*d1+max(0,hard-0.25)*i1*(0.32*iron1+0.2*iron2))
+
+# set down with care
+s1      = envelope  attack=0.01 decay=0.12
+s2      = envelope  at=0.2 attack=0.001 decay=0.03
+soft    = lowpass   in=third*s1 hz=420 q=0.9
+click   = bandpass  in=white*s2 hz=2600*vary q=4
+setdown = set*(1.6*soft+1.3*click)
+
+# a charge counts: short, dry
+tone    = sine      hz=2250
+over    = sine      hz=4500
+b1      = envelope  attack=0.002 hold=0.055 decay=0.02
+beeped  = beep*b1*(0.55*tone+0.12*over)
+
+# a fuse: a hiss that spits, and a thin whistle that rises
+up      = envelope  attack=0.06 hold=6.6 decay=0.2
+spray   = highpass  in=other*up hz=3200 q=0.6
+crackle = grains    rate=28 hz=5200 spread=0.5 length=0.005 seed=10
+thin    = sine      hz=2900+95*t+40*slow+18*uneven
+wail    = sine      hz=2908+95*t+40*slow-18*uneven
+hissed  = hiss*(0.42*spray*(1+0.6*uneven)+0.3*crackle*up)
+piped   = whistle*up*min(1,0.25+t/2)*(0.11*thin+0.09*wail)
+
+# the ears
+r1      = envelope  attack=0.04 hold=0.5 decay=2.4
+high    = sine      hz=4280
+higher  = sine      hz=4297
+rung    = ears*r1*(0.13*high+0.1*higher)
+
+blast   = came*(cracked+thumped+tailed)+rattled+rushed+burnt
+dulled  = lowpass   in=blast hz=bright q=0.6
+both    = dulled+pinned+struck+setdown+beeped+hissed+piped+rung
+# (bent, not limited: the first crack is over before a limiter has turned down)
+low_cut = highpass  in=level*both hz=22
+out     = drive     in=low_cut amount=1.15
+
+# what the land hears of a blast: the push alone, every pitch evenly in it, as in gun.patch
+sharp1  = envelope  at=lead hold=0.001 decay=0.010
+broad1  = envelope  at=lead hold=0.004 decay=0.035+0.05*size
+sent    = highpass  in=level*(1.1*crack*(1-0.5*far)*sharp1+0.9*thump*broad1) hz=50

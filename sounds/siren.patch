@@ -1,0 +1,20 @@
+patch siren
+about A police siren: one wail, up and down, from a horn on the roof. Rung again and again it is a siren.
+once  2.6
+
+in    indoors    1         0..1     In a building: duller
+
+knob  low        560  Hz   200..1500  Where the wail begins and ends
+knob  high       1250 Hz   400..3000  How high it goes
+knob  long       2.4  s    0.3..2.5   How long one takes
+knob  level      1         0..4       Loudness
+
+t       = clock
+u       = clamp(t/long, 0, 1)
+arch    = 4*u*(1-u)
+f       = low+(high-low)*arch
+buzz    = pulse   hz=f width=0.4
+tone    = sine    hz=f
+horn    = bandpass in=0.6*buzz+0.6*tone hz=1100 q=0.8
+ends    = envelope attack=0.03 hold=max(0,long-0.08) decay=0.12
+out     = highpass in=0.8*level*ends*horn hz=300

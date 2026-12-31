@@ -1,0 +1,22 @@
+# The first two are ZombieGame's own numbers (MOTOR_KINDS in motor-sim.js); it had no aeroplane.
+
+preset car
+label Car, 1.8 litre four
+litres 1.8
+cylinders 4
+rough 0.4
+pops 0.25
+
+preset pickup
+label Pickup, 4.5 litre six
+litres 4.5
+cylinders 6
+rough 0.6
+pops 0.35
+
+preset aeroplane
+label An-2, 30 litre nine-cylinder radial
+litres 12
+cylinders 9
+rough 0.5
+pops 0.1

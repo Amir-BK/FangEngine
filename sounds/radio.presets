@@ -1,0 +1,7 @@
+preset car
+label The radio of a car
+level 0.45
+
+preset place
+label Under the tower and from the hall's loudspeaker
+level 0.6

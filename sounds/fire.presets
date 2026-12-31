@@ -1,0 +1,27 @@
+preset bottle
+label A fire bottle breaks and burns
+level 0.85
+
+preset catches
+label Something takes fire
+glass 0
+rush 0.45
+burn 0.25
+long 1.4
+level 0.5
+
+preset room
+label A room or a tree goes up
+glass 0
+rush 1
+burn 0.45
+long 2.6
+level 0.85
+
+preset hiss
+label Water on what burnt
+glass 0
+rush 0
+burn 0
+hiss 1
+level 0.45

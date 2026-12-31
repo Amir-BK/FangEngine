@@ -1,0 +1,66 @@
+patch motor
+about A piston engine heard from outside. Each cylinder fires in its own place in the cycle, a little different every time, into a real
+about length of pipe; the two sides of a V have a pipe each. Intake, valve gear and a propeller are beside it.
+
+in    rpm        800  rpm  200..8000  smooth 17 ms   Crank speed
+in    load       0         0..1       smooth 39 ms   How far the throttle is open
+in    pop        0         0..1                      Unburnt fuel after the throttle closes
+
+pick  layout     inline  inline|v8|vtwin|radial  How the cylinders are arranged: a V8 burbles, a V-twin limps
+knob  cylinders  4         1..12       Cylinders
+knob  rough      0.35      0..1        How much one firing differs from the next, strongest at idle
+knob  bite       0.5       0..1        Hardness of the exhaust pulses with the throttle open
+knob  runners    0.4  m    0..3        Differences in pipe length between the cylinders: more is less smooth
+knob  pipe_len   2.2  m    0.3..8      Length of the exhaust: longer is deeper
+knob  ring       0.5       0..0.9      How strongly the exhaust pipe rings
+knob  silencer   0.6       0..1        0 open pipe, 1 very quiet and dull
+knob  box_hz     180  Hz   40..1000    Boom of the silencer and body
+knob  box        0.6       0..2        and how much of it
+knob  gas        0.5       0..2        Rush of gas in the pulses
+knob  intake     0.4       0..2        Growl of the intake with the throttle open
+knob  valves     0.06      0..1        Ticking of the valve gear, heard at idle
+knob  pops       0.3       0..1        How willingly it pops when the throttle closes
+knob  prop       0         0..2        Propeller
+knob  blades     4         2..6        Its blades
+knob  gear       0.69      0.3..1      Turns of the propeller for one of the crank
+knob  level      0.6       0..4        Loudness
+
+rev    = clamp((rpm - 700) / 4500, 0, 1)
+limp   = rough * (1 - 0.7*rev) * (1 - 0.4*load)
+hard   = bite * (0.25 + 0.75*load)
+wander = drift   seconds=0.25 seed=8
+turns  = rpm * (1 + rough * (0.035 - 0.025*rev) * wander)     # no engine turns quite evenly
+
+# the exhaust: two sides, the same crank and seed, a pipe each
+left   = engine  rpm=turns load=load cylinders=cylinders layout=layout bank=1 uneven=limp spread=runners pop=pop*pops sharp=hard seed=3
+right  = engine  rpm=turns load=load cylinders=cylinders layout=layout bank=2 uneven=limp spread=runners pop=pop*pops sharp=hard seed=3
+white  = noise     seed=5
+rush   = highpass  in=white hz=400
+rough_gas = gas * (0.3 + 0.7*load)
+left_pipe  = tube  in=left*(1+rough_gas*rush) length=pipe_len reflect=ring damp=1200+2500*load
+right_pipe = tube  in=right*(1+rough_gas*rush) length=pipe_len*1.13 reflect=ring damp=1200+2500*load
+both   = left_pipe + 0.75*right_pipe
+flow   = highpass  in=both hz=35 q=0.7
+muffled = lowpass  in=flow hz=(500+1500*load+2500*rev)*pow(6,0.5-silencer) q=0.8
+boom   = bandpass  in=flow hz=box_hz q=1.5
+tail   = 0.7*muffled + box*boom
+idling = 1 + 0.8*(1 - load)*(1 - rev)     # the ear wants an idle louder than it is
+exhaust = drive    in=tail*idling amount=1.2+0.8*load
+
+# the intake sucks half a cycle later, through a short wide pipe
+suck   = engine  rpm=turns load=load cylinders=cylinders layout=layout uneven=limp at=0.45 sharp=0.15 seed=4
+duct   = tube      in=suck*(1+0.8*rush) length=0.55 reflect=0.6 damp=2500 speed=345
+growl  = bandpass  in=duct hz=320+500*rev q=0.8
+
+# the valve gear: small hard ticks, two for a cylinder
+tick   = engine  rpm=turns load=0.3 cylinders=min(cylinders*2,16) uneven=0.6 at=0.2 sharp=1 seed=6
+metal  = bandpass  in=tick*rush hz=3800 q=1.5
+
+# the propeller: a slap for every blade and torn air between
+slap   = engine  rpm=turns*gear*2 load=0.2+0.8*load cylinders=blades uneven=0.12 sharp=0.35 seed=7
+blade  = bandpass  in=slap hz=60+rpm*gear*blades/30 q=0.5
+torn   = bandpass  in=white*slap hz=500+700*rev q=0.6
+
+whole  = exhaust + intake*load*growl + valves*(1-0.6*load)*metal + prop*(0.15+0.85*rev)*(blade+0.5*torn)
+clean  = highpass  in=whole*level hz=25
+out    = limiter   in=clean at=0.5
