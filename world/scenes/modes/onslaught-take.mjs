@@ -1,7 +1,8 @@
 // onslaught-take.mjs - the trailer's Onslaught clips (O1.json to O4-b.json). Films a played take: a long run-up played in coarse steps of 100 ms (cheap, and the same in a rehearsal and in the final), then the clip.
 // Usage, from the checkout's root, after the Windows build (needs ffmpeg):
 //   FANG_VK_FILL=1 FANG_VK_SIZE=1920x1080 BLUR=5 [FANG_VK_SOUND=1 FANG_VK_SOUND_WAV=D:/.../raw.wav] node world/scenes/modes/onslaught-take.mjs SPEC.json OUT.mp4 build/worldvk.exe
-//   The clip's sound is the wav from the second printed as "pre" on. BLUR=1 at 640x360 is the rehearsal (dx, dy follow the width with "scale").
+//   The clip's sound is the wav from the second printed as "pre" on. BLUR=1 at 640x360 is the rehearsal (dx, dy follow the width with "scale");
+//   O1.json and O3.json have no "scale": they are the delivered takes only at 1920 wide.
 // SPEC: {"cmd":"FANG_CMD", "pre":[rows], "from":N, "take":[rows], "scale":bool, "drop":[pictures]}; a row [pictures, keys, dx, dy, buttons, wheel];
 //   pre rows count pictures of 100 ms, take rows pictures of 20 ms (the film's 50 a second). BLUR=5 as tools/film.mjs.
 import { spawn } from 'node:child_process';
