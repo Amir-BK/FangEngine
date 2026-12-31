@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 #include "ray.glsl"
 // Puts light and surfaces together, takes the frame before along to smooth edges, and beside it adds up the frames as they are while
-// nothing moves: after some seconds that sum is the picture itself, without any smoothing.
+// nothing moves. Two sums: one of the smoothed frames, later ones for more (soon clean, and its edges are true), and one of the plain ones,
+// which after half a minute is the picture itself, without any smoothing.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 vec3 ycc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
@@ -64,8 +65,12 @@ void main() {
     vec4 sum = n < 0.5 ? vec4(0.0) : imageLoad(u_img[SUM], px);
     sum += vec4(raw, 1.0);
     imageStore(u_img[SUM], px, sum);
+    vec4 soft = n < 0.5 ? vec4(0.0) : imageLoad(u_img[SOFT], px);
+    if (!any(isnan(c)) && !any(isinf(c))) soft = mix(soft, vec4(c, 1.0), 3.0 / (n + 3.0)); // (a weight that grows with the square of the frame)
+    imageStore(u_img[SOFT], px, soft);
     int show = int(f.room_hi.w);
-    vec3 pic = mix(taa, sum.rgb / sum.a, smoothstep(24.0, 200.0, n));
+    vec3 pic = mix(taa, soft.rgb / max(soft.a, 1e-4), smoothstep(8.0, 60.0, n));
+    pic = mix(pic, sum.rgb / sum.a, smoothstep(1500.0, 4000.0, n));
     if (show == 1) pic = raw;
     if (show == 2) pic = sum.rgb / sum.a;
     if (show == 3) pic = imageLoad(u_img[ALB], px).rgb + imageLoad(u_img[SALB], px).rgb * 0.5;

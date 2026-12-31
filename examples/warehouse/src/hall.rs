@@ -101,11 +101,11 @@ pub fn build(dir: &str, small: bool) -> Result<Scene, String> {
 
 fn shell(h: &mut Hall) -> Result<(), String> {
     let mut m = Model::default();
-    let floor = m.surface(&h.read("concrete036")?, [0.92, 0.90, 0.87], 0.62, 0.8)?;
-    let paint = m.surface(&h.read("concrete036")?, [1.75, 1.15, 0.10], 0.75, 0.8)?;
-    let brick = m.surface(&h.read("paintedbricks004")?, [0.92, 0.93, 0.92], 1.0, 1.0)?;
-    let sheet = m.surface(&h.read("corrugatedsteel005")?, [0.95, 0.97, 1.0], 1.0, 1.0)?;
-    let apron = m.surface(&h.read("concrete034")?, [0.8, 0.8, 0.8], 1.0, 1.0)?;
+    let floor = m.surface(&h.read("concrete036")?, [0.92, 0.90, 0.87], 0.62, 0.8, 0.0)?;
+    let paint = m.surface(&h.read("concrete036")?, [1.75, 1.15, 0.10], 0.75, 0.8, 0.0)?;
+    let brick = m.surface(&h.read("paintedbricks004")?, [0.92, 0.93, 0.92], 1.0, 1.0, 0.0)?;
+    let sheet = m.surface(&h.read("corrugatedsteel005")?, [1.45, 1.47, 1.42], 0.9, 1.0, 0.0)?;
+    let apron = m.surface(&h.read("concrete034")?, [0.55, 0.55, 0.56], 1.0, 1.0, 0.0)?;
     let steel = m.material(Material::plain([0.10, 0.17, 0.23], 0.42, 0.0));
     let purlin = m.material(Material::plain([0.55, 0.56, 0.57], 0.38, 0.9));
     let frame = m.material(Material::plain([0.30, 0.31, 0.32], 0.4, 0.0));
@@ -124,6 +124,25 @@ fn shell(h: &mut Hall) -> Result<(), String> {
         m.face(v(x0, 0.0008, z0 + long), x * wide, z * -long, paint, 3.2, [x0 / 3.2, z0 / 3.2]);
     }
     m.face(v(-40.0, -0.03, -L), x * 80.0, z * -60.0, apron, 4.0, [0.0, 0.0]);
+
+    // ---- across the yard: another hall, a kerb, posts ----
+    m.face(v(-26.0, 0.0, -46.0), x * 44.0, y * 3.0, brick, 2.4, [0.0, 0.0]);
+    m.face(v(-26.0, 3.0, -46.0), x * 44.0, y * 5.0, sheet, 2.0, [0.0, 0.0]);
+    m.block(v(-26.3, 7.9, -60.0), v(18.3, 8.25, -45.7), frame, 1.0);
+    m.block(v(-26.5, 2.95, -46.1), v(18.0, 3.05, -45.92), frame, 1.0);
+    for i in 0..5 {
+        let a = -22.5 + i as f32 * 8.0;
+        m.block(v(a - 0.15, 0.0, -46.1), v(a + 3.75, 4.35, -45.85), frame, 1.0);
+        for k in 0..14 {
+            // a door of slats
+            m.block(v(a, k as f32 * 0.3, -45.9), v(a + 3.6, k as f32 * 0.3 + 0.285, -45.8), if i == 2 { yellow } else { white }, 1.0);
+        }
+    }
+    m.block(v(-40.0, -0.03, -46.0), v(40.0, 0.12, -44.6), apron, 4.0);
+    for i in 0..6 {
+        let a = -20.0 + i as f32 * 6.5;
+        m.face(v(a, -0.028, -30.0), x * 0.14, z * -9.0, white, 1.0, [0.0, 0.0]);
+    }
 
     // ---- walls: blocks below, steel sheet above ----
     let door = [3.5, 0.0, 7.1, 4.0]; // in the north wall, from its west corner
@@ -377,6 +396,11 @@ fn goods(h: &mut Hall) -> Result<(), String> {
     h.put("drum_steel", -7.35, 0.0, -7.1, 10.0)?;
     h.put("drum_blue", -6.75, 0.0, -6.75, 250.0)?;
     h.put("load_tarp", -7.0, 0.0, -9.2, 90.0)?;
+    // the yard
+    h.put("load_tarp", -6.2, -0.03, -31.0, 20.0)?;
+    h.put("ibc", -9.5, -0.03, -42.5, 0.0)?;
+    h.put("ibc", -8.2, -0.03, -42.4, 4.0)?;
+    h.put("crate_long", 1.5, -0.03, -41.5, 12.0)?;
     // boxes somebody put down
     h.put("box_fragile", -5.0, 0.0, 7.1, 25.0)?;
     h.put("box_label", -4.98, 0.262, 7.12, 40.0)?;

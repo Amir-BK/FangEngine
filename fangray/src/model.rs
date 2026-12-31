@@ -178,8 +178,8 @@ impl Model {
         self.mats.len() as u32 - 1
     }
 
-    // Takes over the first material of a baked surface with its textures; tint multiplies its colour.
-    pub fn surface(&mut self, s: &Model, tint: [f32; 3], roughness: f32, bumps: f32) -> Result<u32, String> {
+    // Takes over the first material of a baked surface with its textures; tint, roughness, bumps and metallic multiply what the textures say.
+    pub fn surface(&mut self, s: &Model, tint: [f32; 3], roughness: f32, bumps: f32, metallic: f32) -> Result<u32, String> {
         let mut m = *s.mats.first().ok_or("a surface without a material")?;
         let base = self.texs.len() as i32;
         self.texs.extend(s.texs.iter().cloned());
@@ -191,6 +191,7 @@ impl Model {
         m.base = [tint[0], tint[1], tint[2], 1.0];
         m.roughness = roughness;
         m.bumps = bumps;
+        m.metallic = metallic;
         Ok(self.material(m))
     }
 

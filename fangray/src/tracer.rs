@@ -79,7 +79,7 @@ pub struct Quality {
     pub show: u32,  // 0 the picture; 1 one frame's light, 2 the plain sum, 3 colours, 4 normals, 5 the smoothed picture
 }
 
-const PICTURES: usize = 34;
+const PICTURES: usize = 35;
 const SLOTS: u32 = 40;
 const TEXTURES: usize = 1024;
 const HDR: usize = 22;
@@ -383,7 +383,7 @@ impl Tracer {
                 h = (h >> (i - BLOOM + 1)).max(1);
             }
             match i {
-                4 | 5 | 14 | 15 | 25 => format = FORMAT_R32G32B32A32_SFLOAT, // places, moments, the sum
+                4 | 5 | 14 | 15 | 25 | 34 => format = FORMAT_R32G32B32A32_SFLOAT, // places, moments, the sum
                 EYE => (w, h, format) = (1, 1, FORMAT_R32G32B32A32_SFLOAT),
                 OUT => format = FORMAT_R8G8B8A8_UNORM,
                 _ => {}

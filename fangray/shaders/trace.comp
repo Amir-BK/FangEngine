@@ -31,9 +31,10 @@ vec2 unorm2(uint w) { return max(vec2(ivec2(int(w << 16) >> 16, int(w) >> 16)) /
 vec4 tex(int t, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(u_tex[nonuniformEXT(t)], uv, dx, dy); }
 
 // the nearest surface along the ray; width: the cone's width at the start, spread: how it grows a metre
+uint g_ray = 0u; // flags for the next rays: past some layers of film the rest of it is left out
 bool strike(vec3 o, vec3 d, float tmax, float width, float spread, out Surf s) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, u_scene, gl_RayFlagsNoneEXT, 0xff, o, 0.0, d, tmax);
+    rayQueryInitializeEXT(q, u_scene, g_ray, 0xff, o, 0.0, d, tmax);
     while (rayQueryProceedEXT(q)) rayQueryConfirmIntersectionEXT(q); // (what light goes through is a surface here)
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
     Geo g = b_geo.g[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true)];
@@ -230,7 +231,9 @@ vec3 follow(vec3 o, vec3 d, bool mirror, float width, float spread, float least,
     vec3 sum = vec3(0.0), thr = vec3(1.0);
     hit = 30.0;
     bool counted = false;
-    for (int b = 0; b < bounces; b++) {
+    int films = 0;
+    g_ray = 0u;
+    for (int b = 0; b < bounces;) {
         Surf s;
         if (!strike(o, d, 1000.0, width, spread, s)) {
             if (mirror || !inside(o)) sum += thr * outside(d, false);
@@ -241,8 +244,9 @@ vec3 follow(vec3 o, vec3 d, bool mirror, float width, float spread, float least,
         width += spread * s.t;
         if (s.see > 0.0) { // film or glass: straight on, or thrown back
             float fr = 0.04 + 0.96 * pow(1.0 - abs(dot(s.n, d)), 5.0);
-            if (rnd() < fr) { d = reflect(d, s.n); o = off(s.p, s.ng); mirror = true; }
+            if (rnd() < fr) { d = reflect(d, s.n); if (dot(d, s.ng) <= 0.0) break; o = off(s.p, s.ng); mirror = true; }
             else { thr *= mix(vec3(1.0), s.alb + s.f0 * 0.2, 0.3); o = off(s.p, -s.ng); }
+            if (++films > 3) g_ray = gl_RayFlagsCullNoOpaqueEXT;
             continue;
         }
         if (!inside(s.p)) { sum += thr * s.alb * 0.5 * (f.haze.rgb + f.sky.rgb) * f.sky.w; }
@@ -280,7 +284,9 @@ vec3 follow(vec3 o, vec3 d, bool mirror, float width, float spread, float least,
             if (rnd() > live) break;
             thr /= live;
         }
+        b++;
     }
+    g_ray = 0u;
     return sum;
 }
 
@@ -311,6 +317,7 @@ void main() {
     bool got = false;
     float gone = 0.0;
     for (int i = 0; i < 10; i++) {
+        g_ray = i < 7 ? 0u : gl_RayFlagsCullNoOpaqueEXT;
         if (!strike(o, d, 1000.0, spread * gone, spread, s)) break;
         gone += s.t;
         if (s.see <= 0.0) { got = true; break; }
@@ -324,6 +331,7 @@ void main() {
         thr *= (1.0 - fr) * mix(vec3(1.0), s.alb + s.f0 * 0.2, 0.25);
         o = off(s.p, -s.ng);
     }
+    g_ray = 0u;
     vec3 dull = vec3(0.0), shine = vec3(0.0);
     float hd = 0.0, hs = 0.0;
     if (!got) {
@@ -348,8 +356,8 @@ void main() {
             vec3 du, sh;
             lit_by(s, v, 12, du, sh);
             if (!in_room) du += 0.5 * (f.haze.rgb + f.sky.rgb) * f.sky.w;
-            dull += du;
-            shine += sh / fe;
+            dull += tame(du, 9.0);
+            shine += tame(sh / fe, 60.0);
             // one way on: with the dull part, or with the shine
             float ps = clamp(lum(fe) / (lum(fe) + lum(s.alb * (1.0 - fe)) + 1e-6), 0.2, s.metal > 0.95 ? 1.0 : 0.8);
             float h;

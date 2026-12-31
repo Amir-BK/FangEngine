@@ -43,6 +43,7 @@ void main() {
     vec4 mn = vec4(ld, ld * ld, ls, ls * ls);
     bool some = f.p_eye.w > 0.5 && g_place.w < 9e4;
     vec3 b = before(g_place.xyz);
+    if (f.jitter.z > 0.5) b.xy = (vec2(px) + 0.5) / vec2(g_top + 1); // (nothing moved: the same pixel, or the light would creep)
     bool old = some && b.z > 0.0 && gather(b.xy, was, g_place.xyz, dh, sh, m);
     float nd = 0.0, ns = 0.0;
     if (old) {
@@ -58,7 +59,7 @@ void main() {
             ns = min(ns, mix(12.0, 40.0, smoothstep(0.05, 0.35, g_norm.w)));
         }
     }
-    float most = f.jitter.z > 0.5 ? 256.0 : 40.0;
+    float most = f.jitter.z > 0.5 ? 4096.0 : 40.0;
     nd = min(nd + 1.0, most);
     ns = min(ns + 1.0, most);
     vec3 d = old ? mix(dh.rgb, dn.rgb, 1.0 / nd) : dn.rgb;

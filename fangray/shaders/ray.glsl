@@ -35,7 +35,7 @@ layout(set = 0, binding = 9) uniform sampler2D u_smp[40];
 
 layout(push_constant) uniform Push { ivec4 a; ivec4 b; } pc; // a.x: which of each pair is this frame's (0, 1)
 
-const int DIFF = 0, SPEC = 1, NORM = 2, PLACE = 4, ALB = 6, SALB = 7, GLOW = 8, AIR = 9, H_DIFF = 10, H_SPEC = 12, H_MOM = 14, F_DIFF = 16, F_SPEC = 18, H_AIR = 20, HDR = 22, H_TAA = 23, SUM = 25, BLOOM = 26, EYE = 32, OUT = 33;
+const int DIFF = 0, SPEC = 1, NORM = 2, PLACE = 4, ALB = 6, SALB = 7, GLOW = 8, AIR = 9, H_DIFF = 10, H_SPEC = 12, H_MOM = 14, F_DIFF = 16, F_SPEC = 18, H_AIR = 20, HDR = 22, H_TAA = 23, SUM = 25, BLOOM = 26, EYE = 32, OUT = 33, SOFT = 34;
 
 const float PI = 3.14159265;
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
