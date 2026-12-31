@@ -146,6 +146,24 @@ nothing in it is proved.
 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), in the glTF edition by [Horrd](https://horrd.com/nvidia/), with their textures compressed here; the concrete, bricks and steel sheet are from
 [ambientCG](https://ambientcg.com) (CC0). The [warehouse's README](examples/warehouse/README.md) says how to fetch and convert them.
 
+### Graphics and proofs
+
+Rattle can prove our own code. It cannot see into a graphics driver, the card or a shader, so whatever calls a driver rests on written promises about each call, which are trusted
+and not proved. What can be proved is the code before that: that it only ever asks the driver for things that exist and fit.
+
+| How it draws | Where | State |
+|---|---|---|
+| On the processor, no graphics API | `fang` | Memory safety proved |
+| Vulkan | `fangvk`, `fangray` | Not proved. Vulkan checks very little itself: what is freed when, and what waits for what, is left to the program, so there is the most to prove |
+| WebGPU | the browser build | Not proved. The browser checks each call, so a wrong one is an error and not a crash |
+| OpenGL | not used here | [Rattlebox](https://github.com/matteo101man/Rattlebox), an engine in Rattle after Bevy's design, proves the checker that every drawing command passes, and lists the OpenGL and window calls it trusts |
+
+To do:
+
+- [ ] One proved checker, in plain Rattle, that every scene passes before it reaches the card, whether it came from a file or from code: each corner, material, texture and model it names is there
+- [ ] Refuse a texture that claims more smaller copies of itself than its size allows
+- [ ] Later, Vulkan's own rules: nothing is freed while the card uses it, and work waits for what it needs
+
 ## The game
 
 `tools\play.cmd` (on Linux `bash tools/play.sh`) opens `worldvk` with a launcher for its modes:
@@ -209,7 +227,7 @@ What you run depends on the compiler that built it:
 - **Behaviour, by contracts:** the server's crates. For every possible input, what is written to the network or a save is what is read back, no bytes can crash the
   reader, and moving things about in a bag neither loses nor doubles one. [Its README](world/worldserver/README.md) says what each crate promises, and what is not proved.
   `examples/rules/` was the first try: the bookkeeping of a horde mode.
-- **Never proved:** the Vulkan backend, the sound output, the network client, `rattlib-vk`, every program that opens a window with them, and the
+- **Never proved:** the Vulkan backend, `fangray`, the sound output, the network client, `rattlib-vk`, every program that opens a window with them, and the
   development tools that `tools/prove.sh` does not list. It proves a check program only when that is named: `prove.sh survivalcheck`.
 
 **Is Rattle useful for games?** Not for the part a player runs, and not because of the language. It compiled our Rust unchanged, matched `rustc`
