@@ -13,7 +13,7 @@ One hall, 16 by 24 metres, as good as Fang can draw it: 52 different textured mo
 | A picture, without a window | `build/warehouse.exe --picture OUT.png --view hall --size 2560 1440 --frames 600`; views `hall` `truck` `bench` `drums` `racks` `above`; `--hour 0` to `2` |
 | The window's program, tried without showing it | `build/warehouse.exe --hidden 900` |
 
-It needs Windows and a graphics card with ray cores, with about 3 GB free (`--small`: about 1.2 GB).
+It needs Windows and a graphics card with ray cores, with about 3 GB free by estimate, not measured (the textures alone are nearly 1.5 GB; with `--small` a quarter of that).
 
 ## Whose the models are
 

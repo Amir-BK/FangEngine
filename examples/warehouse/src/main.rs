@@ -110,6 +110,7 @@ fn picture(args: &[String], dir: &str, small: bool, out: &str) -> Result<(), Str
 
 #[cfg(windows)]
 fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
+    use fang::host::*;
     use fangvk::window::Window;
     println!("reading the hall ...");
     let scene = hall::build(dir, small)?;
@@ -135,7 +136,7 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
         win.poll()?;
         let mut keys = win.keys();
         if hidden > 0 {
-            keys = if total % 200 < 120 { 1 << 2 } else { 0 } | if total % 300 == 299 { 1 << 14 } else { 0 };
+            keys = if total % 200 < 120 { KEY_UP } else { 0 } | if total % 300 == 299 { KEY_T } else { 0 };
             if total == hidden / 2 {
                 win.resize(1280, 720)?;
             }
@@ -146,9 +147,9 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
         total += 1;
         let new = keys & !held;
         held = keys;
-        let on = |b: u32| keys >> b & 1 != 0;
-        let hit = |b: u32| new >> b & 1 != 0;
-        if hit(15) {
+        let on = |k: u64| keys & k != 0;
+        let hit = |k: u64| new & k != 0;
+        if hit(KEY_ESCAPE) {
             if win.captured() {
                 win.set_capture(false);
             } else {
@@ -168,24 +169,24 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
             view.yaw -= mx as f32 * 0.0016;
             view.pitch = (view.pitch - my as f32 * 0.0016).clamp(-1.5, 1.5);
         }
-        for i in 0..4 {
-            if hit(21 + i) {
-                view = views[i as usize].1;
+        for (k, v) in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6].iter().zip(views.iter()) {
+            if hit(*k) {
+                view = v.1;
             }
         }
-        if hit(14) {
+        if hit(KEY_T) {
             hour = (hour + 1) % 3;
         }
-        if hit(19) {
+        if hit(KEY_V) {
             part = (part + 1) % most.len();
         }
         // walking gathers way and loses it, so nothing jerks
         let (s, c) = (fang::math::sin(view.yaw), fang::math::cos(view.yaw));
         let (fwd, right) = (Vec3::new(-s, 0.0, -c), Vec3::new(c, 0.0, -s));
         let one = |a: bool| if a { 1.0f32 } else { 0.0 };
-        let mut want = fwd * (one(on(2)) - one(on(3))) + right * (one(on(1)) - one(on(0))) + Vec3::new(0.0, one(on(10)) - one(on(9)), 0.0);
+        let mut want = fwd * (one(on(KEY_UP)) - one(on(KEY_DOWN))) + right * (one(on(KEY_RIGHT)) - one(on(KEY_LEFT))) + Vec3::new(0.0, one(on(KEY_E)) - one(on(KEY_Q)), 0.0);
         if want.length() > 0.0 {
-            want = want.normalized() * if on(4) { 4.5 } else { 1.6 };
+            want = want.normalized() * if on(KEY_THRUST) { 4.5 } else { 1.6 };
         }
         speed = speed + (want - speed) * (1.0 - (-dt * 9.0).exp());
         if speed.length() < 0.004 {
