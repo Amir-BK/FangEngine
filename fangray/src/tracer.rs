@@ -90,6 +90,7 @@ const OUT: usize = 33;
 const FRAME_BYTES: u64 = 256;
 const PASSES: usize = 6; // trace, steady, smooth, join, glow, show
 const MARKS: u32 = 7;
+const LABEL_BYTES: usize = 4 << 20;
 
 struct Tree {
     handle: u64,
@@ -132,6 +133,8 @@ pub struct Tracer {
     chain: Option<Chain>,
     pub vsync: bool,
     last: Option<(View, Sky)>,
+    label: (u32, u32, Vec<u8>), // laid over the picture's corner; 0 wide: none
+    label_at: Buffer,
 }
 
 fn bytes<T: Copy>(v: &[T]) -> &[u8] {
@@ -216,7 +219,8 @@ impl Tracer {
         // SAFETY: as above
         vk("vkCreateQueryPool", unsafe { vkCreateQueryPool(d, &qi, null(), &mut marks) })?;
         let uniform = gpu.buffer(FRAME_BYTES, BUFFER_USAGE_UNIFORM_BUFFER_BIT, false, false)?;
-        let mut t = Tracer { gpu, width, height, still: 0, triangles: 0, micros: [0.0; 6], frame: 0, set_layout, layout, pipes, set, cmd, fence, got: 0, pending: false, marks, uniform, pictures: Vec::new(), textures: Vec::new(), keep: Vec::new(), trees: Vec::new(), lights: 0, room: scene.room, chain: None, vsync: true, last: None };
+        let label_at = gpu.buffer(LABEL_BYTES as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, false, false)?;
+        let mut t = Tracer { gpu, width, height, still: 0, triangles: 0, micros: [0.0; 6], frame: 0, set_layout, layout, pipes, set, cmd, fence, got: 0, pending: false, marks, uniform, pictures: Vec::new(), textures: Vec::new(), keep: Vec::new(), trees: Vec::new(), lights: 0, room: scene.room, chain: None, vsync: true, last: None, label: (0, 0, Vec::new()), label_at };
         t.got = t.semaphore()?;
         t.load(scene)?;
         t.make_pictures()?;
@@ -435,6 +439,25 @@ impl Tracer {
         Ok(())
     }
 
+    // Lines of text over the window's upper left corner from the next frame on (or the picture's, without a window); none takes them away.
+    pub fn label(&mut self, lines: &[String], size: usize) {
+        let (w, h, p) = crate::words::picture(lines, size);
+        self.label = if lines.is_empty() || p.len() > LABEL_BYTES { (0, 0, Vec::new()) } else { (w as u32, h as u32, p) };
+    }
+
+    fn lay_label(&self, c: VkCommandBuffer, image: u64, layout: u32, w: u32, h: u32) {
+        let edge = 12;
+        if self.label.0 == 0 || w <= edge || h <= edge {
+            return;
+        }
+        let extent = VkExtent3D { width: self.label.0.min(w - edge), height: self.label.1.min(h - edge), depth: 1 };
+        let r = VkBufferImageCopy { buffer_offset: 0, buffer_row_length: self.label.0, buffer_image_height: self.label.1, image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 }, image_offset: VkOffset3D { x: edge as i32, y: edge as i32, z: 0 }, image_extent: extent };
+        self.gpu.barrier(c);
+        // SAFETY: the buffer holds the label whole, and the piece lies inside the picture
+        unsafe { vkCmdCopyBufferToImage(c, self.label_at.handle, image, layout, 1, &r) };
+        self.gpu.barrier(c);
+    }
+
     fn write_frame(&mut self, v: &View, sky: &Sky, q: &Quality) {
         if self.last.map_or(true, |(a, b)| a.key() != v.key() || b.key() != sky.key()) {
             self.still = 0;
@@ -516,6 +539,8 @@ impl Tracer {
             target = Some((i, c.images[i as usize], c.done[i as usize], c.handle, c.width, c.height));
         }
         self.write_frame(v, sky, q);
+        // SAFETY: label() keeps it within the mapped buffer, which no frame reads now (settle)
+        unsafe { std::ptr::copy_nonoverlapping(self.label.2.as_ptr(), self.label_at.mapped, self.label.2.len()) };
         let c = self.cmd;
         let bi = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         let mark = |n: u32| {
@@ -560,7 +585,10 @@ impl Tracer {
             let b = VkImageBlit { src_subresource: l, src_offsets: [zero, VkOffset3D { x: w as i32, y: h as i32, z: 1 }], dst_subresource: l, dst_offsets: [zero, VkOffset3D { x: tw as i32, y: th as i32, z: 1 }] };
             // SAFETY: both pictures are in the layouts named
             unsafe { vkCmdBlitImage(c, self.pictures[OUT].handle, IMAGE_LAYOUT_GENERAL, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, FILTER_LINEAR) };
+            self.lay_label(c, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, tw, th);
             self.gpu.layout(c, image, 1, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        } else {
+            self.lay_label(c, self.pictures[OUT].handle, IMAGE_LAYOUT_GENERAL, w, h);
         }
         let stage = PIPELINE_STAGE_TRANSFER_BIT | PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         let done = target.map_or(0, |t| t.2);

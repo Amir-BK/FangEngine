@@ -7,7 +7,7 @@ for it, and it runs neither in a browser nor on a card without ray cores. [`exam
 - **`model`**: textured models. `tools/bake-model.py` makes `.fmdl` files from GLB files and from surfaces (colour, normals, occlusion, roughness, metal; block-compressed, with
   mipmaps); `Model::load` reads them and checks every count in them. `face`, `block`, `plank`, `pipe` put shapes together in code. It knows nothing of the card, so
   another renderer can use it.
-- **`tracer`**: `Scene` (models, places, lights, the room), `Tracer::new`, `Tracer::frame(view, sky, quality, window)`, `Tracer::read`.
+- **`tracer`**: `Scene` (models, places, lights, the room), `Tracer::new`, `Tracer::frame(view, sky, quality, window)`, `Tracer::read`, `Tracer::label` (lines of text over the corner).
 - **`gpu`, `sys`**: the device and the bindings; `tools/check-ray-layout.sh` compares them with Vulkan's headers.
 
 ## A frame

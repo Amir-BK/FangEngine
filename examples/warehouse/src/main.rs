@@ -1,7 +1,7 @@
 // Warehouse: one hall of textured models, as light makes it (fangray). README.md says where the models come from and how to get them.
 //   warehouse                          a window: W A S D and the mouse walk and look (click first), Q and E down and up, Shift faster, 1-6 places
-//                                      to look from, T the time of day, V the pixels drawn (as many as go smoothly, all, few), F11 the whole screen, Escape lets the mouse go, then ends
-//   warehouse --picture OUT.png [--view NAME] [--size W H] [--frames N] [--hour 0-2] [--paths N] [--show N] [--walk]      no window
+//                                      to look from, T the time of day, V the pixels drawn (as many as go smoothly, all, few), F the frames a second on or off, F11 the whole screen, Escape lets the mouse go, then ends
+//   warehouse --picture OUT.png [--view NAME] [--size W H] [--frames N] [--hour 0-2] [--paths N] [--show N] [--walk] [--fps]      no window
 //   --small       textures of half the size, for a card with little memory free (with either)
 //   --hidden N    the window's program for N frames without showing it: walks, changes size and hour, and says how fast it was
 //   FANG_ASSETS   the folder that holds baked/ (default: assets)
@@ -76,6 +76,49 @@ fn write_png(path: &str, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
     std::fs::write(path, &out).map_err(|e| format!("{}: {}", path, e))
 }
 
+// Frames a second since the last look, and where the time of a frame went.
+struct Pace {
+    since: Instant,
+    last: Instant,
+    count: u32,
+    slowest: f32,
+    ours: [f32; 2], // on the card: tracing, the rest
+}
+
+impl Pace {
+    fn new() -> Pace {
+        Pace { since: Instant::now(), last: Instant::now(), count: 0, slowest: 0.0, ours: [0.0; 2] }
+    }
+
+    // After every frame; every half second it gives new lines to show.
+    fn frame(&mut self, t: &Tracer, frames_kept: u32) -> Option<Vec<String>> {
+        self.slowest = self.slowest.max(self.last.elapsed().as_secs_f32() * 1e3);
+        self.last = Instant::now();
+        self.count += 1;
+        self.ours[0] += t.micros[0] / 1e3;
+        self.ours[1] += t.micros[1..].iter().sum::<f32>() / 1e3;
+        let s = self.since.elapsed().as_secs_f32();
+        if s < 0.5 {
+            return None;
+        }
+        let n = self.count as f32;
+        let (ms, trace, rest) = (s * 1e3 / n, self.ours[0] / n, self.ours[1] / n);
+        let kept = if t.still > 1 { format!("still: {} of {} frames added up", t.still.min(frames_kept), frames_kept) } else { "moving".to_string() };
+        let lines = vec![
+            format!("{:.0} fps   {:.1} ms a frame, slowest {:.0}", n / s, ms, self.slowest),
+            format!("{:.1} ms our drawing (rays {:.1}, rest {:.1})", trace + rest, trace, rest),
+            format!("{:.1} ms waiting (other programs, the screen)", (ms - trace - rest).max(0.0)),
+            format!("{} x {} pixels   {}", t.width, t.height, kept),
+        ];
+        *self = Pace::new();
+        Some(lines)
+    }
+}
+
+const DONE: u32 = 6000; // frames after which a still picture is finished
+#[cfg(windows)]
+const FINISHED: &str = "the picture is finished; the card rests";
+
 fn picture(args: &[String], dir: &str, small: bool, out: &str) -> Result<(), String> {
     let at = args.iter().position(|a| a == "--size");
     let size = |k: usize, or: u32| at.and_then(|i| args.get(i + k)).and_then(|s| s.parse().ok()).unwrap_or(or);
@@ -95,12 +138,18 @@ fn picture(args: &[String], dir: &str, small: bool, out: &str) -> Result<(), Str
     let sky = hall::sky(number(args, "--hour", 0) as usize);
     // --walk: comes to the view from half a metre behind it, so the picture is one of a moving eye
     let end = view.eye;
+    let (fps, mut pace) = (args.iter().any(|a| a == "--fps"), Pace::new());
     for i in 0..frames {
         if walk {
             let left = (frames - 1 - i) as f32 * 0.02;
             view.eye = end + Vec3::new(fang::math::sin(view.yaw), 0.0, fang::math::cos(view.yaw)) * left;
         }
         t.frame(&view, &sky, &q, None)?;
+        if fps {
+            if let Some(l) = pace.frame(&t, DONE) {
+                t.label(&l, 1);
+            }
+        }
     }
     let data = t.read()?;
     let m = t.micros;
@@ -127,11 +176,12 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
     let mut t = Tracer::new(Some((win.connection(), win.id())), &scene, w, h)?;
     drop(scene);
     println!("{}: {:.1} million triangles", t.gpu.name, t.triangles as f64 / 1e6);
-    println!("click, then W A S D and the mouse; Q E down and up; Shift faster; 1-6 places; T the time of day; V smooth, all pixels or few; F11; Escape");
+    println!("click, then W A S D and the mouse; Q E down and up; Shift faster; 1-6 places; T the time of day; V smooth, all pixels or few; F the frames a second; F11; Escape");
     let views = hall::views();
     let mut view = views[0].1;
     let (mut hour, mut held, mut last, mut speed) = (0usize, 0u64, Instant::now(), Vec3::new(0.0, 0.0, 0.0));
     let (mut count, mut since, mut total) = (0u32, Instant::now(), 0u32);
+    let (mut pace, mut shown) = (Pace::new(), true);
     while !win.closed() {
         win.poll()?;
         let mut keys = win.keys();
@@ -177,6 +227,11 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
         if hit(KEY_T) {
             hour = (hour + 1) % 3;
         }
+        if hit(KEY_F) {
+            shown = !shown;
+            // (what is added up so far stays)
+            t.label(&if shown { vec![if t.still > DONE { FINISHED } else { "..." }.to_string()] } else { Vec::new() }, 1);
+        }
         if hit(KEY_V) {
             part = (part + 1) % most.len();
         }
@@ -199,19 +254,28 @@ fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
         if w > 0 && h > 0 {
             t.resize(rw, rh)?;
         }
-        if t.still > 6000 && hidden == 0 {
+        if t.still > DONE && hidden == 0 {
             // the picture is done: the card may rest
             std::thread::sleep(std::time::Duration::from_millis(15));
             if (view.eye - p).length() == 0.0 && new == 0 && rw == t.width {
                 let same = t.unchanged(&view, &hall::sky(hour));
                 if same {
+                    pace = Pace::new();
                     continue;
                 }
             }
         }
+        if shown && t.still == DONE {
+            t.label(&[FINISHED.to_string()], 1);
+        }
         let q = Quality { paths: 1, bounces: 4, stops: 0.0, show: 0 };
         if !t.frame(&view, &hall::sky(hour), &q, Some((w.max(0) as u32, h.max(0) as u32)))? {
             std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        if let Some(l) = pace.frame(&t, DONE) {
+            if shown && t.still <= DONE {
+                t.label(&l, if h > 1500 { 2 } else { 1 });
+            }
         }
         count += 1;
         if since.elapsed().as_secs_f32() > 5.0 {
