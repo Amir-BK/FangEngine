@@ -1,13 +1,13 @@
-# The word falls into the street, and they come round it. 8 s.
+# The word falls into the street and stands, and the horde comes through under it. One shot, so that the cut may fall anywhere; film seconds 0.25 to 4.5.
 island dead-signal km 10
 origin town
 time 18:30
 weather clear
-length 8
-text "ONSLAUGHT" at 34 0 face 180 high 4.6 deep 1.8 paint 214 58 44 from 0.3 drop 13 loose 3
-zombies 26 at 56 0 within 16
-person ann at 6 0 face 0 role scavenger gun rifle tough
-at 1.8 zombies hunt ann
-at 2.6 ann fire zombies for 5
-shot 0 to 4 at -4 -3 up 1.4 look 34 0 up 4 lens 26 shake 0.8
-shot 4 to 8 at 1 2.6 up 1.7 look 20 0 up 1.4 lens 35 shake 1.4
+length 4.75
+text "ONSLAUGHT" at 24 -2.5 face 180 high 3.7 deep 1.6 paint 214 58 44 from 0.3 drop 2
+zombies 80 at 32 0 within 8
+zombies 110 at 46 0 within 14
+person ann at 7 3.4 face 0 role scavenger gun rifle tough
+at 0.1 zombies hunt ann
+at 1.6 ann fire zombies for 4
+shot 0 to 4.75 at -4 -1 up 2.0 look 24 -1.5 up 2.4 lens 26 to 31 ease shake 0.9
