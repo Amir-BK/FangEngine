@@ -555,6 +555,86 @@ fn check_other_one(r: &mut Report) {
     r.check("dive9", both && down && engines(&g).len() == 0, "with nobody in either both come down, and are silent then", &format!("the helicopter after {} s, the An-2 {} s later", fx(a, 0), fx(b, 0)));
 }
 
+// ---------------------------------------------------------------- the camera falls with the figure
+// How much the camera's height over the figure changes from one frame to the next, at most, in the first ten seconds of a fall: `ms` are the
+// frames' lengths, one after the other and again from the first.
+fn camera_shakes(ms: &[f32]) -> f64 {
+    let (mut g, at, yaw) = over_runway(mode::ARCADE);
+    g.start_dive([at[0], at[1], at[2] + 2000.0 * GU], [0.0; 3], yaw);
+    let (mut most, mut before, mut t, mut i) = (0.0_f64, 0.0_f64, 0.0_f32, 0);
+    while t < 10.0 && g.dive.is_some() {
+        let dt = ms[i % ms.len()] / 1000.0;
+        g.update(&Input { keys: 0, dt: dt, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+        let over = g.cam.alt - g.ch.z;
+        if i > 1 {
+            most = most.max((over - before).abs());
+        }
+        before = over;
+        t += dt;
+        i += 1;
+    }
+    most
+}
+
+fn check_camera(r: &mut Report) {
+    let a = camera_shakes(&[20.0]);
+    let b = camera_shakes(&[7.0]);
+    let c = camera_shakes(&[7.0, 9.0, 6.0, 15.0]);
+    r.check("dive10", a < 2.0 && b < 2.0 && c < 2.0, "the camera falls evenly with the figure, at 50 and 143 frames a second and at uneven ones", &format!("at most {} / {} / {} cm from one frame to the next", d1(a * 3.0), d1(b * 3.0), d1(c * 3.0)));
+}
+
+// The spring arm on foot, over an open runway: [how much farther off the camera is after two seconds of running, how far it is from where it
+// began a second and a half after the stop, how much less than the figure it goes up in a jump, the most it jerks from one frame to the next],
+// game units. `aims`: with the right button held all the time.
+fn arm_at(ms: f32, aims: bool) -> [f64; 4] {
+    let (mut g, _at, _yaw) = over_runway(mode::ARCADE);
+    let dt = ms / 1000.0;
+    let from = |g: &Game| -> [f64; 3] { [g.cam.x - g.ch.x, g.cam.y - g.ch.y, g.cam.alt - g.ch.z] };
+    let flat = |v: [f64; 3]| -> f64 { (v[0] * v[0] + v[1] * v[1]).sqrt() };
+    let go = |g: &mut Game, keys: u64, secs: f32| -> f64 {
+        let (mut most, mut was, mut last) = (0.0_f64, from(g), [0.0_f64; 3]);
+        for i in 0..(secs / dt + 0.5) as i32 {
+            let input = Input { keys: keys, dt: dt, buttons: if aims { 2 } else { 0 }, dx: 0, dy: 0, wheel: 0 };
+            g.update(&input);
+            g.update_horde(&input);
+            let now = from(g);
+            let step = [now[0] - was[0], now[1] - was[1], now[2] - was[2]];
+            if i > 1 {
+                most = most.max((step[0] - last[0]).abs().max((step[1] - last[1]).abs()));
+            }
+            was = now;
+            last = step;
+        }
+        most
+    };
+    go(&mut g, 0, 2.0);
+    let rest = from(&g);
+    let jerk = go(&mut g, KEY_UP, 2.0);
+    let run = from(&g);
+    go(&mut g, 0, 1.5);
+    let back = from(&g);
+    let (z, mut less) = (g.ch.z, 0.0_f64);
+    for i in 0..(0.5 / dt) as i32 {
+        go(&mut g, if i < 3 { KEY_FIRE } else { 0 }, dt);
+        if g.ch.z > z + 1.0 {
+            less = less.max(back[2] - from(&g)[2]);
+        }
+    }
+    [flat(run) - flat(rest), (flat(back) - flat(rest)).abs() + (back[2] - rest[2]).abs(), less, jerk]
+}
+
+fn check_arm(r: &mut Report) {
+    let a = arm_at(20.0, false);
+    let b = arm_at(7.0, false);
+    let c = arm_at(20.0, true);
+    let say = |v: &[f64; 4]| -> String { format!("{} {} {} {}", d1(v[0]), d1(v[1]), d1(v[2]), d1(v[3])) };
+    let text = format!("{} / {} / {}", say(&a), say(&b), say(&c));
+    let springs = |v: &[f64; 4]| -> bool { v[0] > 5.0 && v[0] < 42.0 && v[1] < 1.0 && v[2] > 3.0 && v[2] < 42.0 && v[3] < 2.0 };
+    r.check("dive11", springs(&a) && springs(&b), "the camera comes after a runner, catches up when he stops, and goes up softly in a jump", &text);
+    r.check("dive11", (a[0] - b[0]).abs() < 1.0 && (a[2] - b[2]).abs() < 2.0, "as much at 50 frames a second as at 143", &text);
+    r.check("dive11", c[0].abs() < 1.0, "and holds firm while one aims", &text);
+}
+
 pub fn run(r: &mut Report) {
     check_postures(r);
     check_opening(r);
@@ -564,6 +644,8 @@ pub fn run(r: &mut Report) {
     check_roof(r, true);
     check_water(r);
     check_rates(r);
+    check_camera(r);
+    check_arm(r);
     check_jump(r, false);
     check_jump(r, true);
     check_other_one(r);

@@ -12,7 +12,7 @@
 // 0.01 of those.
 
 use fang::anim::{Animator, Clip, Pose, Skeleton};
-use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
+use fang::math::{atan2, cos, exp2, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
@@ -1575,6 +1575,14 @@ const TILT_ANGLE_MAX: f32 = 1.45;
 const TILT_DEFAULT_ANGLE: f32 = 0.1853;
 pub const TILT_MIN: f32 = -SIGHT_UP - TILT_DEFAULT_ANGLE;
 pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
+// The spring arm: the camera comes after the figure and does not hang on it (Boom::spring).
+const ARM: f32 = 9.0; // of what it is behind it makes up e to this a second; and so much of a step's height, while one aims:
+const ARM_STEPS: f32 = 18.0;
+const ARM_MOST: f64 = 42.0; // game units it is never more behind than, however fast the figure goes (it comes near that softly),
+const ARM_AIR: f64 = 0.5; // and in the air so much of the longer boom more
+const ARM_FIRM: f32 = 8.0; // how fast it gets firm when one aims, and loose again
+const ELSEWHERE: f64 = 120.0; // so far in one frame the figure did not go, it was put there,
+const FASTEST: f64 = 4500.0; // on top of what it goes at this many units a second
 const LOOK_NEAR: f32 = 40.0; // the boom's length when one looks up as far as one can (and a dive's part on top)
 
 const WATER_PIVOT: f64 = 26.0; // over the swell's highest crest and WAVE_GAP
@@ -1630,8 +1638,7 @@ pub struct Boom {
     pub air: f32,
     pub air_to: f32,
     // controller polish (only active when ch.lively(); plain mode stays bit-identical)
-    z_smooth: f64,
-    z_init: bool,
+    arm: Arm,
     dip: f32,
     dip_vel: f32,
     pub shoulder_want: f32, // 1.0 right (default), -1.0 left
@@ -1688,6 +1695,59 @@ fn clear_of_things(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mu
     out
 }
 
+// What the spring arm remembers.
+#[derive(Clone, Copy)]
+struct Arm {
+    set: bool,
+    at: [f64; 3],     // where the figure was a frame ago
+    behind: [f64; 3], // from the figure to what the camera follows: x, y, height
+    step: f64,        // the same for the height alone, quicker: what is left of it while one aims
+    loose: f32,       // 0 firm (aiming), 1 springy
+}
+
+impl Arm {
+    fn none() -> Arm {
+        Arm { set: false, at: [0.0; 3], behind: [0.0; 3], step: 0.0, loose: 1.0 }
+    }
+
+    // A frame: the figure is at `at` now. The way it went counts as gone evenly in `dt`, so that frames of any length give the same.
+    fn follow(&mut self, at: [f64; 3], firm: bool, snap: bool, dt: f32) {
+        let went = [at[0] - self.at[0], at[1] - self.at[1], at[2] - self.at[2]];
+        let far = ELSEWHERE + FASTEST * dt as f64;
+        let put = went[0] * went[0] + went[1] * went[1] + went[2] * went[2] > far * far;
+        self.at = at;
+        let goal = if firm { 0.0 } else { 1.0 };
+        if snap || put || !self.set {
+            *self = Arm { set: true, at: at, behind: [0.0; 3], step: 0.0, loose: goal };
+            return;
+        }
+        if dt <= 0.0 {
+            return;
+        }
+        let (keep, share) = eased_after(ARM, dt);
+        for k in 0..3 {
+            self.behind[k] = self.behind[k] * keep - went[k] * share;
+        }
+        let (keep, share) = eased_after(ARM_STEPS, dt);
+        self.step = self.step * keep - went[2] * share;
+        self.loose = goal + (self.loose - goal) * eased_after(ARM_FIRM, dt).0 as f32;
+    }
+
+    // How far the camera is shifted for it, game units: never more than `most`.
+    fn shift(&self, most: f64) -> [f64; 3] {
+        let b = &self.behind;
+        let w = self.loose as f64;
+        let k = w * most / (most + (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt());
+        [b[0] * k, b[1] * k, b[2] * k + self.step * (1.0 - w) * most / (most + self.step.abs())]
+    }
+}
+
+// What is left after `dt` seconds of something that eases away at `rate`, and what share of a way gone evenly in that time is left of it.
+fn eased_after(rate: f32, dt: f32) -> (f64, f64) {
+    let keep = exp2(-1.442695 * rate * dt) as f64;
+    (keep, (1.0 - keep) / (rate * dt) as f64)
+}
+
 pub struct View {
     pub x: f64,
     pub y: f64,
@@ -1698,7 +1758,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), loose: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2], air: 0.0, air_to: 0.0, z_smooth: 0.0, z_init: false, dip: 0.0, dip_vel: 0.0, shoulder_want: 1.0, shoulder_cur: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), loose: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2], air: 0.0, air_to: 0.0, arm: Arm::none(), dip: 0.0, dip_vel: 0.0, shoulder_want: 1.0, shoulder_cur: 1.0 }
     }
 
     // Swaps over-the-shoulder camera side (right <-> left) for corner peeking.
@@ -1893,13 +1953,14 @@ impl Boom {
         let rx = cos(yaw) as f64;
         let ry = -(sin(yaw) as f64);
         let mut pa = ch.z + pivot_up as f64;
+        let mut shift = [0.0f64; 3];
         if ch.lively() {
-            if snap || !self.z_init || (ch.z - self.z_smooth).abs() > 24.0 || ch.swimming || ch.prone > 0.0 {
-                self.z_smooth = ch.z;
-                self.z_init = true;
-            } else {
-                self.z_smooth += (ch.z - self.z_smooth) * ((18.0 * dt).min(1.0) as f64);
-            }
+            // the spring arm. Its height goes to the pivot, or a short boom would climb each step of a stair at once; the rest of it to the
+            // camera alone, whose way from the figure is looked over below: the pivot must never be behind a wall
+            self.arm.follow([ch.x, ch.y, ch.z], inspect || self.raise || self.sights > 0.0, snap, dt);
+            shift = self.arm.shift(ARM_MOST + ARM_AIR * self.air as f64);
+            let up_right = (1.0 - ch.prone as f64).max(0.0);
+            shift = [shift[0] * up_right, shift[1] * up_right, shift[2] * up_right];
             if self.dip != 0.0 || self.dip_vel != 0.0 {
                 let ddt = dt.min(0.05);
                 let acc = -160.0 * self.dip - 18.0 * self.dip_vel;
@@ -1910,10 +1971,9 @@ impl Boom {
                     self.dip_vel = 0.0;
                 }
             }
-            pa = self.z_smooth + (pivot_up - self.dip * 6.0) as f64;
+            pa = ch.z + shift[2] + (pivot_up - self.dip * 6.0) as f64;
         } else {
-            self.z_smooth = ch.z;
-            self.z_init = true;
+            self.arm = Arm::none();
             self.dip = 0.0;
             self.dip_vel = 0.0;
         }
@@ -1936,7 +1996,7 @@ impl Boom {
                     break;
                 }
                 let r = (right * SIDES[k]) as f64;
-                let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
+                let q = [px - fx * (back as f64) + rx * r + shift[0], py - fy * (back as f64) + ry * r + shift[1], ca];
                 let f = world.house_enter([px, py, pa], q, WALL_GAP);
                 if f > best + 0.05 {
                     best = f;
@@ -1951,8 +2011,8 @@ impl Boom {
             right *= self.side;
         }
         // the camera with the boom at full length
-        let cx = px - fx * (back as f64) + rx * (right as f64);
-        let cy = py - fy * (back as f64) + ry * (right as f64);
+        let cx = px - fx * (back as f64) + rx * (right as f64) + shift[0];
+        let cy = py - fy * (back as f64) + ry * (right as f64) + shift[1];
         // pull the boom in where the ground is in the way: the longest stretch whose sample points stay clear
         let deep = world.under(px, py, pa); // in the bunker: the ground is overhead
         let mut limit = 1.0f32;
@@ -2034,9 +2094,9 @@ impl Boom {
         if alt < g {
             alt = g;
         }
-        // look at the pivot: the pitch that points the view's centre line at it
-        let dx = px - x;
-        let dy = py - y;
+        // look at the pivot: the pitch that points the view's centre line at it (as if the arm were firm, or the view would nod at each start)
+        let dx = px + shift[0] * t - x;
+        let dy = py + shift[1] * t - y;
         let h = ((dx * dx + dy * dy) as f32).sqrt().max(1.0);
         let mut pitch = atan2((pa - alt) as f32, h);
         if world.houses {
@@ -2049,8 +2109,8 @@ impl Boom {
             }
             if self.inside > 0.0 {
                 // as at full length, so that the view does not swing when the camera comes up to the pivot
-                let dx = px - cx;
-                let dy = py - cy;
+                let dx = px + shift[0] - cx;
+                let dy = py + shift[1] - cy;
                 pitch = atan2((pa - ca) as f32, ((dx * dx + dy * dy) as f32).sqrt().max(1.0));
             }
         }
