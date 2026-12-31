@@ -608,7 +608,13 @@ impl Tracer {
         let mut modes = vec![0u32; n as usize];
         // SAFETY: room for n
         unsafe { vkGetPhysicalDeviceSurfacePresentModesKHR(g.phys, g.surface, &mut n, modes.as_mut_ptr()) };
-        let mode = if !self.vsync && modes.contains(&PRESENT_MODE_IMMEDIATE_KHR) { PRESENT_MODE_IMMEDIATE_KHR } else { PRESENT_MODE_FIFO_KHR };
+        let mode = if !self.vsync && modes.contains(&PRESENT_MODE_IMMEDIATE_KHR) {
+            PRESENT_MODE_IMMEDIATE_KHR
+        } else if modes.contains(&PRESENT_MODE_MAILBOX_KHR) {
+            PRESENT_MODE_MAILBOX_KHR // (never torn, and a frame that comes late costs itself only)
+        } else {
+            PRESENT_MODE_FIFO_KHR
+        };
         let count = if caps.max_image_count > 0 { 3.min(caps.max_image_count) } else { 3 }.max(caps.min_image_count);
         let old = self.chain.take();
         let ci = VkSwapchainCreateInfoKHR { s_type: STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, p_next: null(), flags: 0, surface: g.surface, min_image_count: count, image_format: FORMAT_B8G8R8A8_UNORM, image_color_space: COLOR_SPACE_SRGB_NONLINEAR_KHR, image_extent: extent, image_array_layers: 1, image_usage: IMAGE_USAGE_TRANSFER_DST_BIT, image_sharing_mode: SHARING_MODE_EXCLUSIVE, queue_family_index_count: 0, p_queue_family_indices: null(), pre_transform: caps.current_transform, composite_alpha: COMPOSITE_ALPHA_OPAQUE_BIT_KHR, present_mode: mode, clipped: 1, old_swapchain: old.as_ref().map_or(0, |c| c.handle) };
@@ -653,6 +659,11 @@ impl Tracer {
         unsafe { std::ptr::copy_nonoverlapping(b.mapped, out.as_mut_ptr(), out.len()) };
         self.gpu.free(b);
         Ok(out)
+    }
+
+    // Would the next frame only add to the sum?
+    pub fn unchanged(&self, v: &View, sky: &Sky) -> bool {
+        self.last.map_or(false, |(a, b)| a.key() == v.key() && b.key() == sky.key())
     }
 
     // Forgets the frames so far: the next one starts the sum anew (after the light or the quality was changed).

@@ -350,14 +350,16 @@ void main() {
         vec3 fe = env(s.f0, s.rough, nv);
         int n = max(int(f.jitter.w), 1);
         bool in_room = inside(s.p);
+        // single paths that found something very bright would stay as dots for minutes: they are held to some times what the eye is used to
+        float eye = imageLoad(u_img[EYE], ivec2(0)).x, cap = eye > 0.0 ? 60.0 * eye : 30.0, cap0 = max(2.0 * cap, 0.4 * lum(f.sun_rad.rgb));
         for (int k = 0; k < n; k++) {
             g_index = uint(f.fwd.w) * uint(n) + uint(k);
             g_dim = 16u;
             vec3 du, sh;
             lit_by(s, v, 12, du, sh);
             if (!in_room) du += 0.5 * (f.haze.rgb + f.sky.rgb) * f.sky.w;
-            dull += tame(du, 9.0);
-            shine += tame(sh / fe, 60.0);
+            dull += tame(du, cap0);
+            shine += tame(sh / fe, 6.0 * cap0);
             // one way on: with the dull part, or with the shine
             float ps = clamp(lum(fe) / (lum(fe) + lum(s.alb * (1.0 - fe)) + 1e-6), 0.2, s.metal > 0.95 ? 1.0 : 0.8);
             float h;
@@ -369,7 +371,7 @@ void main() {
                 if (nl > 0.0 && dot(s.ng, l) > 0.0) {
                     float g1 = 2.0 * nv / (nv + sqrt(a * a + (1.0 - a * a) * nv * nv));
                     vec3 w = fres(s.f0, max(dot(v, hv), 0.0)) * (4.0 * nl * nv * v_ggx(nl, nv, a) / g1) / ps;
-                    shine += tame(w / fe * follow(off(s.p, s.ng), l, s.rough < MIRROR, spread * gone, spread + a * 0.5, 0.0, int(f.lens.w), h), 60.0);
+                    shine += tame(w / fe * follow(off(s.p, s.ng), l, s.rough < MIRROR, spread * gone, spread + a * 0.5, 0.0, int(f.lens.w), h), 2.0 * cap);
                     hs += h;
                 }
             } else {
@@ -377,7 +379,7 @@ void main() {
                 float ph = 2.0 * PI * r.y, q = sqrt(r.x);
                 vec3 l = normalize(basis(s.n) * vec3(q * cos(ph), q * sin(ph), sqrt(max(1.0 - r.x, 0.0))));
                 if (dot(s.ng, l) > 0.0) {
-                    dull += tame((1.0 - fe) / (1.0 - ps) * follow(off(s.p, s.ng), l, false, spread * gone, 0.3, 0.5, int(f.lens.w), h), 30.0);
+                    dull += tame((1.0 - fe) / (1.0 - ps) * follow(off(s.p, s.ng), l, false, spread * gone, 0.3, 0.5, int(f.lens.w), h), cap);
                     hd += h;
                 }
             }

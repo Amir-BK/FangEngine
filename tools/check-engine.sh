@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/.."
 . tools/crates.sh
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
-ENGINE="fang fangvk fangsound fangsynth fangecho fangnet rattlib rattlib-vk"
+ENGINE="fang fangvk fangsound fangsynth fangecho fangnet fangray rattlib rattlib-vk"
 mkdir -p build
 rc=0
 pass() { echo "PASS $1"; }
@@ -30,14 +30,20 @@ bad=$(grep -rnP "$old" $ENGINE examples world tools docs sounds bridge .claude/l
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 cp -r $ENGINE examples tools "$W/"
-plain=""; lib=""
+plain=""; lib=""; ray=""
 for m in examples/*/src/main.rs; do
   n=$(basename "${m%/src/main.rs}")
-  if grep -rqE '\brattlib(_vk)?::' "examples/$n/src"; then lib="$lib $n"; else plain="$plain $n"; fi
+  if grep -rq '\bfangray::' "examples/$n/src"; then ray="$ray $n"
+  elif grep -rqE '\brattlib(_vk)?::' "examples/$n/src"; then lib="$lib $n"; else plain="$plain $n"; fi
 done
 build() {
   cd "$W" && EXAMPLES="$plain" bash tools/build-rustc.sh && EXAMPLES="$lib" bash tools/build-rattlib.sh &&
-    rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fangsynth -L dependency=build --extern fang=build/libfang.rlib -o build/libfangsynth.rlib fangsynth/src/lib.rs
+    rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fangsynth -L dependency=build --extern fang=build/libfang.rlib -o build/libfangsynth.rlib fangsynth/src/lib.rs &&
+    mkdir -p build/ray && R="rustc --edition 2021 -D warnings -L dependency=build/ray --emit=metadata" &&
+    $R -A dead_code --crate-type rlib --crate-name fang -o build/ray/libfang.rmeta fang/src/lib.rs &&
+    $R -A dead_code --crate-type rlib --crate-name fangvk --extern fang=build/ray/libfang.rmeta -o build/ray/libfangvk.rmeta fangvk/src/lib.rs &&
+    $R -A dead_code --crate-type rlib --crate-name fangray --extern fang=build/ray/libfang.rmeta --extern fangvk=build/ray/libfangvk.rmeta -o build/ray/libfangray.rmeta fangray/src/lib.rs &&
+    for n in $ray; do $R -A dead_code --crate-name "$n" --extern fang=build/ray/libfang.rmeta --extern fangvk=build/ray/libfangvk.rmeta --extern fangray=build/ray/libfangray.rmeta -o "build/ray/$n.rmeta" "examples/$n/src/main.rs" || return 1; done
 }
-if (build) > build/engine.txt 2>&1; then pass "built without world/:$plain$lib"; else fail "build without world/ (build/engine.txt):"; grep -m3 -A6 '^error' build/engine.txt; fi
+if (build) > build/engine.txt 2>&1; then pass "built without world/:$plain$lib$ray"; else fail "build without world/ (build/engine.txt):"; grep -m3 -A6 '^error' build/engine.txt; fi
 exit $rc

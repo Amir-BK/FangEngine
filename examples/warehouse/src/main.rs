@@ -1,8 +1,9 @@
 // Warehouse: one hall of textured models, as light makes it (fangray). README.md says where the models come from and how to get them.
 //   warehouse                          a window: W A S D and the mouse walk and look (click first), Q and E down and up, Shift faster, 1-6 places
-//                                      to look from, L the hour, V sharper or faster, F11 the whole screen, Escape lets the mouse go, then ends
+//                                      to look from, T the time of day, V the pixels drawn (as many as go smoothly, all, few), F11 the whole screen, Escape lets the mouse go, then ends
 //   warehouse --picture OUT.png [--view NAME] [--size W H] [--frames N] [--hour 0-2] [--paths N] [--show N] [--walk]      no window
 //   --small       textures of half the size, for a card with little memory free (with either)
+//   --hidden N    the window's program for N frames without showing it: walks, changes size and hour, and says how fast it was
 //   FANG_ASSETS   the folder that holds baked/ (default: assets)
 mod hall;
 
@@ -108,29 +109,41 @@ fn picture(args: &[String], dir: &str, small: bool, out: &str) -> Result<(), Str
 }
 
 #[cfg(windows)]
-fn play(dir: &str, small: bool) -> Result<(), String> {
+fn play(dir: &str, small: bool, hidden: u32) -> Result<(), String> {
     use fangvk::window::Window;
     println!("reading the hall ...");
     let scene = hall::build(dir, small)?;
-    let mut win = Window::open("Warehouse", 1920, 1080)?;
-    let size = |win: &Window, part: f32| {
-        let (w, h) = win.size();
-        ((w.max(8) as f32 * part) as u32, (h.max(8) as f32 * part) as u32)
+    let mut win = if hidden > 0 { Window::open_unmapped("Warehouse", 1920, 1080)? } else { Window::open("Warehouse", 1920, 1080)? };
+    // no more pixels are drawn than the card can do while one walks; the rest is stretched
+    let most = [1.7e6f32, 1e9, 0.8e6];
+    let size = |win: &Window, most: f32| {
+        let (w, h) = (win.size().0.max(8) as f32, win.size().1.max(8) as f32);
+        let part = (most / (w * h)).sqrt().min(1.0);
+        ((w * part) as u32, (h * part) as u32)
     };
-    let parts = [1.0f32, 0.75, 0.5];
     let mut part = 0;
-    let (w, h) = size(&win, parts[part]);
+    let (w, h) = size(&win, most[part]);
     let mut t = Tracer::new(Some((win.connection(), win.id())), &scene, w, h)?;
     drop(scene);
     println!("{}: {:.1} million triangles", t.gpu.name, t.triangles as f64 / 1e6);
-    println!("click, then W A S D and the mouse; Q E down and up; Shift faster; 1-6 places; L the hour; V sharper or faster; F11; Escape");
+    println!("click, then W A S D and the mouse; Q E down and up; Shift faster; 1-6 places; T the time of day; V smooth, all pixels or few; F11; Escape");
     let views = hall::views();
     let mut view = views[0].1;
     let (mut hour, mut held, mut last, mut speed) = (0usize, 0u64, Instant::now(), Vec3::new(0.0, 0.0, 0.0));
-    let (mut count, mut since) = (0u32, Instant::now());
+    let (mut count, mut since, mut total) = (0u32, Instant::now(), 0u32);
     while !win.closed() {
         win.poll()?;
-        let keys = win.keys();
+        let mut keys = win.keys();
+        if hidden > 0 {
+            keys = if total % 200 < 120 { 1 << 2 } else { 0 } | if total % 300 == 299 { 1 << 14 } else { 0 };
+            if total == hidden / 2 {
+                win.resize(1280, 720)?;
+            }
+            if total == hidden {
+                break;
+            }
+        }
+        total += 1;
         let new = keys & !held;
         held = keys;
         let on = |b: u32| keys >> b & 1 != 0;
@@ -160,11 +173,11 @@ fn play(dir: &str, small: bool) -> Result<(), String> {
                 view = views[i as usize].1;
             }
         }
-        if hit(12) {
+        if hit(14) {
             hour = (hour + 1) % 3;
         }
         if hit(19) {
-            part = (part + 1) % parts.len();
+            part = (part + 1) % most.len();
         }
         // walking gathers way and loses it, so nothing jerks
         let (s, c) = (fang::math::sin(view.yaw), fang::math::cos(view.yaw));
@@ -181,9 +194,19 @@ fn play(dir: &str, small: bool) -> Result<(), String> {
         let p = view.eye + speed * dt;
         view.eye = Vec3::new(p.x.clamp(-7.7, 7.7), p.y.clamp(0.15, 6.0), p.z.clamp(-11.7, 11.7));
         let (w, h) = win.size();
-        let (rw, rh) = size(&win, parts[part]);
+        let (rw, rh) = size(&win, most[part]);
         if w > 0 && h > 0 {
             t.resize(rw, rh)?;
+        }
+        if t.still > 6000 && hidden == 0 {
+            // the picture is done: the card may rest
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            if (view.eye - p).length() == 0.0 && new == 0 && rw == t.width {
+                let same = t.unchanged(&view, &hall::sky(hour));
+                if same {
+                    continue;
+                }
+            }
         }
         let q = Quality { paths: 1, bounces: 4, stops: 0.0, show: 0 };
         if !t.frame(&view, &hall::sky(hour), &q, Some((w.max(0) as u32, h.max(0) as u32)))? {
@@ -200,7 +223,7 @@ fn play(dir: &str, small: bool) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn play(_dir: &str, _small: bool) -> Result<(), String> {
+fn play(_dir: &str, _small: bool, _hidden: u32) -> Result<(), String> {
     Err("the window is there on Windows only; --picture works everywhere there is a card with ray cores".to_string())
 }
 
@@ -210,7 +233,7 @@ fn main() {
     let small = args.iter().any(|a| a == "--small");
     let r = match arg(&args, "--picture") {
         Some(out) => picture(&args, &dir, small, &out),
-        None => play(&dir, small),
+        None => play(&dir, small, number(&args, "--hidden", 0)),
     };
     if let Err(e) = r {
         eprintln!("error: {}", e);
