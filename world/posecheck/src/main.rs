@@ -51,10 +51,11 @@ struct Doing {
     reload: f32,
     met: bool,
     lie: bool,
-    close: bool, // beside the open door of a cupboard
+    close: bool, // beside the open door of a cupboard, or with no room at all for a gun
+    give: f32,   // how much of what a gun can come back it has to (survive_room.rs), 0..1
 }
 
-const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false, close: false };
+const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false, close: false, give: 0.0 };
 
 struct Figure {
     ch: Character,
@@ -126,6 +127,7 @@ impl Figure {
             time: self.time,
             on: self.on,
             close: self.close,
+            give: d.give * survive_held::most(w),
         };
         let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
         if !self.keys.is_empty() {
@@ -577,12 +579,41 @@ fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
                 }
             }
             bad += worst.line(&format!("{} aimed", NAMES[w as usize]), false);
+            // aimed at what is so near that it has to come back, all the way, and then upright; and out of that again
+            let mut worst = Worst::new();
+            for sneak in 0..2 {
+                for j in 0..5 {
+                    let mut f = Figure::new(keys.clone());
+                    let mut d = STANDING;
+                    d.sneak = sneak == 1;
+                    d.raised = true;
+                    d.aside = (j as f32 - 2.0) * 0.3;
+                    for _i in 0..60 {
+                        f.step(w, &d);
+                    }
+                    for i in 0..480 {
+                        d.rise = 0.5 * fang::math::sin(i as f32 / 160.0 * PI);
+                        d.give = (1.0 - fang::math::cos(i as f32 / 60.0 * PI)) * 0.5;
+                        d.close = i % 240 > 130 && i % 240 < 200;
+                        let (_, h) = f.step(w, &d);
+                        worst.take(&f, w, &d, h, &|| format!("{} back, close {}, aimed {} aside, {} up{}", (d.give * 100.0).round() as i32, d.close, (d.aside * 57.29578).round() as i32, (d.rise * 57.29578).round() as i32, if d.sneak { ", bent" } else { "" }));
+                    }
+                    worst.was = None;
+                }
+            }
+            bad += worst.line(&format!("{} aimed without room", NAMES[w as usize]), false);
             let mut worst = Worst::new();
             let mut f = Figure::new(keys.clone());
             let mut d = STANDING;
-            for i in 0..170 {
+            for i in 0..340 {
+                // (the second time with no room ahead)
+                d.close = i > 150;
+                let i = i % 170;
                 d.reload = if i < 20 { 0.0 } else { (i - 20) as f32 / 150.0 };
                 let (_, h) = f.step(w, &d);
+                if i == 0 {
+                    worst.was = None;
+                }
                 if i >= 20 {
                     worst.take(&f, w, &d, h, &|| format!("{} of the way through loading", (d.reload * 100.0).round() as i32));
                 }
@@ -805,7 +836,7 @@ fn bolt_check(only: &str) -> u32 {
     survive_held::build_parts(&mut b, weapon::MOSIN, Vec3::ZERO, x, y, on, false, 100.0);
     let mut near = 1.0e9f32;
     for i in 0..101 {
-        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on, close: 0.0 };
+        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on, close: 0.0, give: 0.0 };
         let hand = survive_held::hand_motion(h, x, y);
         for t in 0..b.triangle_count() {
             let p = [b.positions[b.indices[3 * t] as usize], b.positions[b.indices[3 * t + 1] as usize], b.positions[b.indices[3 * t + 2] as usize]];
@@ -879,8 +910,16 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
                 d.raised = true;
                 d.rise = (c as f32 - 3.5) * 0.18;
             }
-            if what == "load" {
+            if what == "load" || what == "loadin" {
                 d.reload = (c as f32) / 7.0;
+                d.close = what == "loadin"; // with no room ahead
+            }
+            if what == "room" {
+                // aimed, and farther and farther back; the last two with no room at all
+                d.raised = true;
+                d.give = (c as f32 / 5.0).min(1.0);
+                d.close = c > 5;
+                d.sneak = c == 7;
             }
             if what == "lean" {
                 d.raised = c != 0 && c != 7;
@@ -1089,6 +1128,7 @@ fn vault_sheet(w: u8, what: &str) {
                     time: 0.0,
                     on: [None; SLOTS],
                     close: 0.0,
+                    give: 0.0,
                 };
                 let (_, stance) = survive_held::arms_now(&mut blend, holding, 0.0, 0.0, 1.0 / 60.0, true);
                 ch.arms = stance.arms;

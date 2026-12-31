@@ -109,6 +109,7 @@ pub struct Fight {
     pub marks: Vec<Mark>,
     pub near: bool, // beside the open door of a cupboard (survive_leaf.rs)
     pub close: f32, // and how far what is in the hands is drawn in for that, 0..1
+    pub room: crate::survive_room::Room, // what room there is ahead for the gun
     pub held: Option<InHand>,
     pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
@@ -146,7 +147,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { near: false, close: 0.0, cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { near: false, close: 0.0, room: crate::survive_room::Room::new(), cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -402,6 +403,7 @@ impl Survival {
         self.fight.tracers.clear();
         self.fight.marks.clear();
         self.fight.blend.reset();
+        self.fight.room = crate::survive_room::Room::new();
     }
 
     pub fn fight_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom) {
@@ -440,6 +442,7 @@ impl Survival {
             }
         }
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        self.room_step(s, world, ch, boom, w);
         self.reload_step(w, dt);
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
@@ -454,7 +457,10 @@ impl Survival {
                 self.start_reload(w);
             }
             if pull && free && self.fight.reload_left <= 0.0 {
-                if self.fight.loaded[w as usize] > 0 {
+                if self.fight.loaded[w as usize] > 0 && self.fight.room.full {
+                    // (no room before the muzzle: it stays up, and the round in it)
+                    self.fight.room.told = crate::survive_room::TOLD;
+                } else if self.fight.loaded[w as usize] > 0 {
                     fire = true;
                     self.fight.loaded[w as usize] -= 1;
                     self.fight.cooldown += self.between_shots(w);
@@ -520,9 +526,8 @@ impl Survival {
         }
     }
 
-    // The arms for what the figure is doing, and the weapon where the posed hand then is.
-    fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
-        let def = weapon::def(w);
+    // Where the arms point, how far to the left of the figure's front and how far up.
+    pub(crate) fn pointing(&mut self, s: &Step, world: &World, ch: &Character, boom: &Boom, w: u8) -> (f32, f32) {
         let eye = ch.aloft(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP);
         let (origin, dir) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
         // the arms point from about the shoulder at what the cross-hair is on (far enough for a wall at arm's length)
@@ -538,15 +543,18 @@ impl Survival {
         let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ch.yaw + PI);
         let local = turned.conjugate().rotate(at.normalized());
         let swung_at = turned.conjugate().rotate(Vec3::new(-sin(boom.yaw), 0.0, -cos(boom.yaw)));
-        let want = if def.gun { local } else { swung_at };
-        let aside = atan2(want.x, want.z);
-        let rise = atan2(want.y, (want.x * want.x + want.z * want.z).sqrt()).max(-1.0).min(1.0);
+        let want = if weapon::def(w).gun { local } else { swung_at };
+        (atan2(want.x, want.z), atan2(want.y, (want.x * want.x + want.z * want.z).sqrt()).max(-1.0).min(1.0))
+    }
+
+    // What the figure has in its hands, and what it is doing with it.
+    pub(crate) fn holding(&self, ch: &Character, w: u8) -> Holding {
+        let def = weapon::def(w);
         let phase = match ch.stride() {
             Some(p) => p,
             None => 0.0,
         };
-        self.fight.close = survive_held::drawn_in(self.fight.close, self.fight.near, s.dt as f32);
-        let holding = Holding {
+        Holding {
             weapon: w,
             aim: Vec3::new(0.0, 0.0, 1.0),
             raised: def.gun && (self.player.aiming || self.fight.ready > 0.0),
@@ -563,7 +571,17 @@ impl Survival {
             time: self.seconds as f32,
             on: self.fitted.on(w),
             close: self.fight.close,
-        };
+            give: self.fight.room.give / ch.units_per_metre(),
+        }
+    }
+
+    // The arms for what the figure is doing, and the weapon where the posed hand then is.
+    fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
+        let def = weapon::def(w);
+        let (aside, rise) = self.pointing(s, world, ch, boom, w);
+        let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ch.yaw + PI);
+        self.room_ease(w, s.dt as f32, snap);
+        let holding = self.holding(ch, w);
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;

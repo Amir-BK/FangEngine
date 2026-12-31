@@ -190,9 +190,41 @@ What differs from the plan above, or was not said there:
 - **A blow** is a zombie's or a fire's; hunger, thirst, bleeding and cold do not get one up.
 - **Not while lying:** the shove (V) and the fire bottle (G).
 - **A zombie that is already chasing or hunting** keeps the eyes it has for one who stands.
-- **Walls.** The room is that of the body. A long gun's muzzle reaches farther ahead than 28 units and can be drawn into a wall.
+- **Walls.** The room is that of the body. A long gun's muzzle reaches farther ahead than 28 units and can be drawn into a wall ("No room for the gun" below is for who
+  stands, walks or crouches).
 - **The wander over the shoulder** comes and goes with the aim in a quarter of a second, so that the view does not jump.
 - **On the pad** B tapped is C on letting go, not on pressing, so that a hold can be told from it.
+
+## No room for the gun
+
+A gun held out went through walls, doors, furniture and cars, and shot from behind them. What the player holds now makes way, in the steps the makers of Arma Reforger describe for
+theirs: `worldlib/src/survive_room.rs` (how much room there is, and what follows), `survive_held.rs` (the poses). Checks: `room` and `poke` of `survivalcheck`, "aimed without room" and
+"loaded" of `posecheck` (`bash tools/pose-sheet.sh mosin room|loadin` draws them).
+
+1. **A little short:** the chest leans back, then the hands bring the gun back to the hip (a short one to the breast). It shoots as before, over the shoulder.
+2. **Too short for the sights:** they are not to be had, or lower themselves and come back when there is room, as with a reload. The screen says "No room to look down the sights".
+3. **None even at the hip:** the gun goes upright and does not shoot. The round stays in it, the cross-hair is faint, and the trigger brings up "No room to shoot".
+
+At rest, running and loading the gun goes upright, or to the belt, as far as it has to. Loading is never refused.
+
+From the middle of the body to a wall of one's own house, in centimetres:
+
+| | shoots from | at the shoulder from | sights from |
+|---|---|---|---|
+| Pistol | 65 | 87 | 80 |
+| Submachine gun | 72 | 80 | 110 |
+| AK | 87 | 95 | 132 |
+| Shotgun | 95 | 110 | 140 |
+| Mosin | 110 | 132 | 162 |
+
+- **What is asked** is the line the gun would have with room enough, never the one it has just now; otherwise it would go to and fro. Three lines side by side, from the chest over the fist to before the
+  muzzle, and a little farther for who walks that way. Down the sights it is the line before the eye.
+- **Windows are open.** The camera goes through no window (`World::house_way`, `Blocks::view`), so the gun does not ask the camera's rules but those of sight, and `World::things_way` for what sight looks
+  past: furniture, frames, treads, open door leaves. From before a window every gun shoots out of it.
+- **How it was measured.** `poke` puts the player before things at 227 places (houses in and out, cars, fences, trunks, a hut of one's own), each with one of eight weapons, so 28 for a gun,
+  and turns eight ways. A gun is in something in at most 4 of 100 looks, or the check fails (the arms, which are only counted, in up to 7); most of what is left is where the body itself touches an open cupboard or door.
+- **Not there:** lying down; what one strikes with (a swing still goes through a wall it does not hit); survivors, the squad, bots and other players, whose guns are held as before; a wall of bare
+  studs, which one shoots through as before.
 
 ## As built: the weapons
 

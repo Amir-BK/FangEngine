@@ -46,13 +46,14 @@ pub struct Overlay {
     pub chest: f32, // turned to the left after a look aside
     pub head: f32,
     pub pitch: f32, // vertical look-at pitch (radians, up positive)
+    pub back: f32,  // the chest leant back, the head still level (radians): what is aimed has no room ahead
     pub right: Option<Reach>,
     pub left: Option<Reach>,
 }
 
 impl Overlay {
     pub fn none() -> Overlay {
-        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, pitch: 0.0, right: None, left: None }
+        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, pitch: 0.0, back: 0.0, right: None, left: None }
     }
 }
 
@@ -207,6 +208,13 @@ pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay, rolls: [f32; 2])
     let up = Vec3::new(0.0, 1.0, 0.0);
     rig::look_round(skel, pose, o.chest, o.head);
     rig::look_pitch(skel, pose, o.pitch);
+    if o.back != 0.0 {
+        let b = o.back * o.weight;
+        let half = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -b * 0.5);
+        turn(skel, pose, SPINE1, half);
+        turn(skel, pose, SPINE2, half);
+        turn(skel, pose, NECK, Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), b * 0.8));
+    }
     if o.twist != 0.0 {
         let half = Quat::from_axis_angle(up, o.twist * o.weight * 0.5);
         turn(skel, pose, SPINE1, half);

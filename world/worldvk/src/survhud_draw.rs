@@ -622,7 +622,14 @@ impl SurvHud {
         let thick = ((2.0 * l.u) as i32).max(2);
         let long = ((6.0 * l.u) as i32).max(3);
         let out = (px as i32).max((4.0 * l.u) as i32);
-        let alpha = if s.player.aiming { 0.95 } else { 0.7 };
+        // with no room for the gun, which then does not shoot, faint; and the trigger says so
+        let full = s.fight.room.full;
+        let alpha = if full { 0.25 } else if s.player.aiming { 0.95 } else { 0.7 };
+        if s.sights.up && s.fight.room.blind && s.fight.reload_left <= 0.0 {
+            word(gpu, l, cx, cy + (34.0 * l.u) as i32, "No room to look down the sights", WHITE, 0.8);
+        } else if s.fight.room.told > 0.0 {
+            word(gpu, l, cx, cy + (34.0 * l.u) as i32, "No room to shoot", WHITE, (s.fight.room.told as f32 * 3.0).min(1.0));
+        }
         let ticks = [
             Rect { x: cx - out - long, y: cy - thick / 2, w: long, h: thick },
             Rect { x: cx + out, y: cy - thick / 2, w: long, h: thick },

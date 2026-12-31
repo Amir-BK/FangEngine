@@ -417,6 +417,7 @@ impl Figure {
             time: seconds as f32,
             on: [None; SLOTS],
             close: 0.0,
+            give: 0.0,
         };
         let aside = atan2(sin(look), cos(look));
         let (holding, stance) = survive_held::arms_now(&mut self.blend, holding, aside, rise, dt, fresh);

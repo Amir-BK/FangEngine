@@ -42,7 +42,8 @@ pub struct Holding {
     pub phase: f32,   // stride cycle 0..1
     pub time: f32,    // elapsed seconds for subtle breathing
     pub on: [Option<ItemId>; SLOTS], // what is fitted to the gun
-    pub close: f32, // 0..1, no room ahead (`drawn_in`): held upright by the shoulder
+    pub close: f32, // 0..1, no room ahead (`drawn_in`, survive_room.rs): held upright by the shoulder
+    pub give: f32, // model metres a gun comes back for want of room ahead (survive_room.rs)
 }
 
 // Beside the open door of a cupboard (`near`) what is in the hands is drawn in, and let out again after it: Holding::close from that of the
@@ -51,7 +52,7 @@ pub fn drawn_in(close: f32, near: bool, dt: f32) -> f32 {
     if near { (close + dt / DRAW).min(1.0) } else { (close - dt / DRAW).max(0.0) }
 }
 
-const DRAW: f32 = 0.35; // seconds
+pub(crate) const DRAW: f32 = 0.35; // seconds
 
 fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
@@ -127,6 +128,8 @@ impl StanceBlend {
         self.cur.arms.chest += (chest - self.cur.arms.chest) * kl;
         self.cur.arms.head += (head - self.cur.arms.head) * kl;
         self.cur.arms.pitch += (pitch - self.cur.arms.pitch) * kl;
+        let back = if target.arms.on { target.arms.back } else { 0.0 };
+        self.cur.arms.back += (back - self.cur.arms.back) * k;
         match (self.cur.arms.key, target.arms.key) {
             (Some(a), Some(b)) => {
                 self.cur.arms.key = Some(a.towards(&b, k));
@@ -393,6 +396,7 @@ fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f3
         chest: 0.0,
         head: 0.0,
         pitch: 0.0,
+        back: 0.0,
         right: reach_palm(f, grip, forward, 0.72, r_palm),
         left: reach_palm(f, left, l_hand.normalized(), -0.55, l_palm),
     };
@@ -412,6 +416,28 @@ fn sway(h: Holding, scale: f32) -> (f32, f32, f32, f32) {
     (sx, sy, syaw, spitch)
 }
 
+// A gun that has no room ahead (docs/design/arms.md, "No room for the gun"): first the chest leans back, then the hands come back until it is
+// held at the hip, or before the breast. Farther it cannot come.
+const LEAN: f32 = 0.07; // model metres that leaning back makes,
+const LEAN_BACK: f32 = 0.26; // and how far the chest leans for it, radians
+const HIP: f32 = 0.19; // from the shoulder to the hip, of a gun whose fore-end is as far out as a shotgun's (of a shorter one the left arm would be in the belly)
+const BREAST: f32 = 0.21; // from the straight arms to the breast
+
+// How far a gun can come back and still be shot, model metres; and how much of that with the cheek still on it.
+pub fn most(w: u8) -> f32 {
+    LEAN + if gun_hold(w).map_or(false, |g| g.0) { hip(w) } else { BREAST }
+}
+
+fn hip(w: u8) -> f32 {
+    let fore = gun_hold(w).map_or(0.0, |g| g.1);
+    (HIP - (11.2 - fore) * 0.026).max(0.07).min(HIP)
+}
+
+// Upright before the shoulder: the way of the gun, and the right fist.
+fn upright(long: bool, flat: &Frame) -> (Vec3, Vec3) {
+    if long { (flat.at(-0.10, 0.97, 0.20).normalized(), flat.at(0.12, -0.04, 0.26)) } else { (flat.at(-0.10, 0.93, 0.34).normalized(), flat.at(0.10, -0.10, 0.25)) }
+}
+
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
     let long = gun_hold(h.weapon).map_or(false, |g| g.0);
@@ -420,11 +446,13 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let (fx, fy) = left_hold(&h, -0.4 / h.upm);
     if h.reload >= 0.0 {
         let t = h.reload.max(0.0).min(1.0);
-        let forward = flat.at(-0.46, 0.34, 0.82).normalized();
+        // (with no room ahead the muzzle goes up)
+        let steep = lerp_vec(flat.at(-0.46, 0.34, 0.82).normalized(), flat.at(-0.34, 0.94, 0.05).normalized(), smooth(h.close));
+        let forward = steep.normalized();
         let up = across(y, forward);
         let side = forward.cross(up).normalized();
         // (so far out that the left forearm clears the belly, farther where it comes across to a short gun)
-        let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, if long { 0.25 } else { 0.27 });
+        let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch + 0.06 * smooth(h.close), if long { 0.25 } else { 0.27 } + 0.07 * smooth(h.close));
         let left = if weapon::one_pull(h.weapon) {
             let load = loading(h.weapon, t, h.on[fit::SIGHT].is_some());
             grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
@@ -474,8 +502,10 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             chest: 0.0,
             head: 0.0,
             pitch: 0.0,
-            right: reach_palm(flat, grip, forward, 0.7, -side),
-            left: reach_palm(flat, left, (forward * 0.6 + side * 0.75 + up * 0.2).normalized(), -0.6, (up * 0.6 + side * 0.8).normalized()),
+            back: 0.0,
+            // (with the muzzle up both come from below and before the belly: the wrists stay straight)
+            right: reach_palm(flat, grip, lerp_vec(forward, flat.at(-0.1, 0.45, 0.8), smooth(h.close)).normalized(), 0.7, -side),
+            left: reach_palm(flat, left, lerp_vec(forward * 0.6 + side * 0.75 + up * 0.2, flat.at(0.75, 0.35, 0.45), smooth(h.close)).normalized(), -0.6, (up * (0.6 + 0.15 * h.close) + side * (0.8 - 0.2 * h.close)).normalized()),
         };
         return Stance { arms: arms, follow: false, forward: forward, up: up };
     }
@@ -488,20 +518,42 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let kick = back * back * kick_of(h.weapon);
         let (sx, sy, _syaw, _spitch) = sway(h, 0.15);
         if long {
-            let forward = (f + u * (0.09 * kick)).normalized();
-            // Buttstock tucked cleanly into the right shoulder pocket.
-            let grip = r * (0.165 + sx) - u * (0.035 - sy) + f * (0.265 - 0.045 * kick);
+            let mut forward = (f + u * (0.09 * kick)).normalized();
+            let (lean, slid) = (h.give.min(LEAN) / LEAN, (h.give - LEAN).max(0.0).min(hip(h.weapon)));
+            let q = slid / HIP;
+            // Buttstock tucked cleanly into the right shoulder pocket; under the arm as it comes back.
+            let mut grip = r * (0.165 + 0.075 * q + sx) - u * (0.035 + 0.215 * smooth((q * 1.6).min(1.0)) - sy) + f * (0.265 - slid - 0.045 * kick);
+            let k = smooth(h.close);
+            if h.close > 0.0 {
+                let (way, at) = upright(true, flat);
+                forward = lerp_vec(forward, way, k).normalized();
+                grip = lerp_vec(grip, at, k);
+            }
             let (ax, ay) = left_hold(&h, -0.5 / h.upm);
             let ax = ax - pumped(h.weapon, h.shot, h.reload) * pumpgun::STROKE as f32 / h.upm;
-            let mut pose = two_hands(flat, grip, forward, across(u, forward), ax, ay, round, -0.44, 0.14);
+            let mut pose = two_hands(flat, grip, forward, across(lerp_vec(u, y, k), forward), ax, ay, round, -0.44 + 0.26 * q.max(k), 0.14 * (1.0 - q) * (1.0 - k));
+            pose.arms.back = LEAN_BACK * lean * (1.0 - k);
             let move_by = hand_motion(h, forward, pose.up);
             let side = forward.cross(pose.up).normalized();
-            pose.arms.right = reach_palm(flat, grip + move_by, forward, 0.72, -side);
+            // (at the hip the elbow is behind, and the hand comes up to the grip from it)
+            let hip = q * (1.0 - k);
+            pose.arms.right = reach_palm(flat, grip + move_by, (forward + side * (0.45 * hip) - u * (0.25 * hip)).normalized(), 0.72, -side);
+            if let Some(a) = pose.arms.right.as_mut() {
+                a.pole = lerp_vec(a.pole, flat.at(0.55, -0.55, -0.9), hip);
+            }
             return pose;
         }
-        let forward = (f + u * (0.22 * kick)).normalized();
-        // the arms out before the face, a little bent: the gun at the height of the chin, near the middle
-        let grip = r * (0.055 + sx) + u * (0.10 + sy) + f * (0.53 - 0.05 * kick);
+        let mut forward = (f + u * (0.22 * kick)).normalized();
+        let (lean, slid) = (h.give.min(LEAN) / LEAN, (h.give - LEAN).max(0.0).min(BREAST));
+        let q = slid / BREAST;
+        // the arms out before the face, a little bent: the gun at the height of the chin, near the middle; and before the breast as it comes back
+        let mut grip = r * (0.055 + 0.055 * q + sx) + u * (0.10 - 0.17 * smooth(q) + sy) + f * (0.53 - slid - 0.05 * kick);
+        let k = smooth(h.close);
+        if h.close > 0.0 {
+            let (way, at) = upright(false, flat);
+            forward = lerp_vec(forward, way, k).normalized();
+            grip = lerp_vec(grip, at, k);
+        }
         let cup = grip - u * 0.025 - r * 0.032 - f * 0.015;
         let arms = Overlay {
             on: true,
@@ -516,19 +568,23 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             chest: 0.0,
             head: 0.0,
             pitch: 0.0,
+            back: LEAN_BACK * lean * (1.0 - k),
             right: reach_palm(flat, grip, forward, 0.62, -r),
             left: reach_palm(flat, cup, (forward + r * 0.55).normalized(), -0.62, r),
         };
-        return Stance { arms: arms, follow: false, forward: forward, up: across(u, forward) };
+        return Stance { arms: arms, follow: false, forward: forward, up: across(lerp_vec(u, y, k), forward) };
     }
     if long {
         let (sx, sy, syaw, spitch) = sway(h, 1.0);
         if h.sprint {
             // Two-handed diagonal port arms across the chest while sprinting.
             let forward = flat.at(-0.76 + syaw * 0.5, 0.28 + spitch, 0.59).normalized();
-            let up = across(y, forward);
             let grip = flat.at(0.16 + sx, -0.22 + sy, 0.17);
-            return two_hands(flat, grip, forward, up, fx, fy, round, -0.18, 0.0);
+            let k = smooth(h.close);
+            let (way, at) = upright(true, flat);
+            let forward = if h.close > 0.0 { lerp_vec(forward, way, k).normalized() } else { forward };
+            let grip = if h.close > 0.0 { lerp_vec(grip, at, k) } else { grip };
+            return two_hands(flat, grip, forward, across(y, forward), fx, fy, round, -0.18, 0.0);
         }
         // Two-handed low-ready patrol carry: right hand on grip/wrist, left hand cradling fore-end.
         let forward = flat.at(-0.62 + syaw, -0.16 + spitch, 0.76).normalized();
@@ -538,8 +594,9 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         if h.close > 0.0 {
             // drawn in: before the shoulder, the muzzle up
             let k = smooth(h.close);
-            let forward = lerp_vec(forward, flat.at(-0.10, 0.97, 0.20).normalized(), k).normalized();
-            let grip = lerp_vec(grip, flat.at(0.12 + sx, -0.04 + sy, 0.26), k);
+            let (way, at) = upright(true, flat);
+            let forward = lerp_vec(forward, way, k).normalized();
+            let grip = lerp_vec(grip, at + flat.at(sx, sy, 0.0), k);
             return two_hands(flat, grip, forward, across(y, forward), fx, fy, round, -0.22 + 0.04 * k, 0.0);
         }
         return two_hands(flat, grip, forward, up, fx, fy, round, -0.22, 0.0);
@@ -554,9 +611,11 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         return short_hold(flat, grip, forward, across(y, forward), None, -0.06);
     }
     // In both hands low before the belt, the arms nearly hanging and the muzzle to the ground some way ahead.
-    let forward = flat.at(-0.10 + syaw, -0.72 + spitch, 0.68).normalized();
+    // (with no room ahead steeper, and nearer the belt)
+    let near = smooth((h.give / 0.12).min(1.0));
+    let forward = flat.at(-0.10 + syaw, -0.72 + spitch - 0.4 * near, 0.68 - 0.44 * near).normalized();
     let up = across(y, forward);
-    let grip = flat.at(0.045 + sx, -0.36 + 0.06 * h.crouch + sy, 0.29 + 0.03 * h.crouch);
+    let grip = flat.at(0.045 + sx, -0.36 + 0.06 * h.crouch + sy, 0.29 + 0.03 * h.crouch - 0.05 * near);
     let side = forward.cross(up).normalized();
     let cup = grip - up * 0.025 - side * 0.032 - forward * 0.015;
     short_hold(flat, grip, forward, up, Some(cup), -0.06)
@@ -578,6 +637,7 @@ fn short_hold(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, cup: Option<Vec3>,
         chest: 0.0,
         head: 0.0,
         pitch: 0.0,
+        back: 0.0,
         right: reach_palm(f, grip, forward, 0.65, -side),
         left: match cup {
             Some(c) => reach_palm(f, c, (forward + side * 0.55).normalized(), -0.65, side),
@@ -622,15 +682,21 @@ pub fn stance(h: Holding) -> Stance {
     }
 }
 
-// The arms of one step, eased from the step before: `aside` is how far to the left of the figure's front the camera looks (or a gun
-// aims), `rise` how far up. Also what is held with its aim filled in.
-pub fn arms_now(blend: &mut StanceBlend, h: Holding, aside: f32, rise: f32, dt: f32, snap: bool) -> (Holding, Stance) {
+// What is held with its aim filled in, and how far the chest and the head look round for it: `aside` is how far to the left of the figure's
+// front the camera looks (or a gun aims), `rise` how far up.
+pub fn aimed(h: Holding, aside: f32, rise: f32) -> (Holding, f32, f32) {
     let mut h = h;
     // what is held ready stays before the chest, which with the head looks round as far as they go; only what is aimed goes with the
     // camera, and the chest with it: the feet are on their way there (Gait::face_camera)
     let (chest, head) = if h.raised { (aside.max(-0.7).min(0.7), 0.0) } else { rig::look(aside) };
     let side = if h.raised { aside.max(-1.0).min(1.0) } else { chest };
     h.aim = Vec3::new(sin(side) * cos(rise), sin(rise), cos(side) * cos(rise));
+    (h, chest, head)
+}
+
+// The arms of one step, eased from the step before. Also what is held with its aim filled in.
+pub fn arms_now(blend: &mut StanceBlend, h: Holding, aside: f32, rise: f32, dt: f32, snap: bool) -> (Holding, Stance) {
+    let (h, chest, head) = aimed(h, aside, rise);
     let mut to = stance(h);
     to.arms.chest = chest;
     to.arms.head = head;

@@ -43,8 +43,8 @@ fn into(g: &Game, a: [f64; 3], b: [f64; 3], near: &Vec<Obstacle>) -> (f64, usize
             }
         }
     }
-    take(g.world.blocks.view(a, b, 0.0), 3);
-    take(g.world.house_way(a, b, 0.0).tight, 2);
+    take(g.world.blocks.enter(a, b, 0.0).0, 3);
+    take(g.world.things_way(a, b), 2);
     for n in 0..13 {
         let t = n as f64 / 12.0;
         let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -303,5 +303,12 @@ pub fn run(c: &mut Check) {
         println!("      in {:28}: arms {:5}, what they hold {:5}", THINGS[i], t.things[0][i], t.things[1][i]);
     }
     c.line(n > 150, "enough places looked at");
+    // a gun comes back or goes up where there is no room (survive_room.rs); what is left is where the body itself is in the open front of a
+    // piece of furniture
+    for k in (0..HELD.len()).filter(|&k| weapon::def(HELD[k]).gun) {
+        for w in [0, 1, 2, 5] {
+            c.line(t.held[k][w] * 25 <= t.looks[k][w], &format!("{} {}: in something in {} of {} looks", NAMES[k], WAY[w], t.held[k][w], t.looks[k][w]));
+        }
+    }
     c.line(t.bare[0] > 20 && t.bare[1] == 0, &format!("where the figure is not drawn nothing it holds hangs in the air ({} of {} looks)", t.bare[1], t.bare[0]));
 }
