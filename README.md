@@ -113,6 +113,10 @@ and those below it, never one above:
 An engine is only shown to be one by the games it can carry, so there are several, each a proof of concept: a shooter from the shoulder, a flying game, a tactics game seen from above. They share
 the island, the people, the zombies, the vehicles, the weapons and the fire; what is new in each is mostly its rules, its camera and its screen. None is a finished game.
 
+https://github.com/user-attachments/assets/84f8b3fe-f89c-4e6d-9193-cf52b8f17de0
+
+*Five of them in 1:45, with sound. The titles and some of the scenes are staged with the engine's own [scene files](docs/design/scenes.md).*
+
 **[Play them in the browser](https://amir-bk.github.io/FangEngine/)** (it needs WebGPU), or start `tools\play.cmd` on Windows and choose one in the launcher.
 
 | | |
