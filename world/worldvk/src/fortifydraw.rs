@@ -46,13 +46,17 @@ pub fn ghost(gpu: &mut Gpu, game: &Game, verts: &mut Vec<Vertex>) {
 // The rows of the list: what goes on an opening, and then what a house of one's own is built from.
 pub const ROWS: u8 = structure::KINDS + framing::PLACED;
 
-// What a row asks for, what it is called, and its first stage.
+// What a row asks for, what it is called, and its first stage with what a click on it plans at once.
 fn entry(k: u8) -> (u8, &'static str, Stage) {
     if k < structure::KINDS {
         return (k, structure::name(k), structure::stage(k, 0));
     }
     let kind = framing::placed(k - structure::KINDS);
-    (survive_raise::ASK + kind, framing::name(kind), framing::stage(kind, 0))
+    let mut first = framing::stage(kind, 0);
+    for p in first.parts.iter_mut() {
+        p.count *= framing::at_once(kind);
+    }
+    (survive_raise::ASK + kind, framing::name(kind), first)
 }
 
 // The kind whose row is at (x, y), if there is a list.

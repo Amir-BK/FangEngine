@@ -54,6 +54,7 @@ mod gables;
 mod gear;
 mod mend;
 mod leaves;
+mod poke;
 mod sills;
 mod warn;
 mod place_tower;
@@ -158,6 +159,7 @@ fn main() {
     if part("mend") { mend::run(&mut c); }
     if part("sills") { sills::run(&mut c); }
     if part("leaves") { leaves::run(&mut c); }
+    if part("poke") { poke::run(&mut c); }
     if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }
     if part("siege") { siege::run(&mut c); }

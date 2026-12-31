@@ -1291,9 +1291,7 @@ impl Survival {
         let mut first = true;
         for p in s.parts.iter().filter(|p| p.count > 0) {
             out.push_str(if first { ": " } else { ", " });
-            // (stairs are two pieces)
-            let n = if kind == framing::FLIGHT { p.count * 2 } else { p.count };
-            out.push_str(&format!("{} {}", n, survival::item::def(p.item).name.to_lowercase()));
+            out.push_str(&format!("{} {}", p.count * framing::at_once(kind), survival::item::def(p.item).name.to_lowercase()));
             first = false;
         }
         match &self.building.spot {

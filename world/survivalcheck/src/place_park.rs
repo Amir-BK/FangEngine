@@ -1,13 +1,14 @@
 // place_park - the statue's park as the player meets it (places.rs): its way up on foot, that feet stand on what is drawn, and its budget.
 
 use fang::batch::Batch;
+use fang::math::{cos, sin};
 use worldgen::places::{Park, Places, PARK};
 use worldlib::chunk::LIFT_N;
 use worldlib::game::{Game, SEEDS};
-use worldlib::landmarks;
+use worldlib::landmarks::{self, Patch};
 use worldlib::statuepark::BASIN;
 use worldlib::statuepark_figures::{pair_spots, survey};
-use worldlib::statuepark_reliefs::wall_spots;
+use worldlib::statuepark_reliefs::{banner, wall_spots};
 
 use crate::harness::{frame, Check};
 use crate::places::{keys, left, put, run_to};
@@ -192,6 +193,39 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
     c.line(!over && sentry > 0 && far <= 1800, "park: its chunks keep within their budget");
 }
 
+// Its carved walls bend, and each island lays them across the chunks' borders otherwise: every chunk of the park is made for many places and
+// turns. (Of 27 rounds of the battle royale three ended as they began: a chunk took a band of the long wall for its own whose first half it
+// had left to its neighbour.)
+fn across(c: &mut Check, g: &Game, p: &Park) {
+    let (mut made, mut least, mut most) = (0, usize::MAX, 0);
+    let mut obs = Vec::new();
+    let mut lifts = vec![0u8; LIFT_N * LIFT_N];
+    for k in 0..200 {
+        let mut q = p.clone();
+        let turn = (k as f32) * 0.6180339;
+        q.at.ux = cos(turn) as f64;
+        q.at.uy = sin(turn) as f64;
+        q.at.x += 137.0 * (k as f64);
+        q.at.y += 61.0 * (k as f64);
+        let (mx, my) = q.at.at(4470.0, -620.0);
+        let mut faces = 0;
+        for i in -3..4 {
+            for j in -3..4 {
+                let mut b = Batch::new();
+                obs.clear();
+                let (cx, cy) = ((mx / 1000.0).floor() as i32 + i, (my / 1000.0).floor() as i32 + j);
+                let mut patch = Patch { b: &mut b, obs: &mut obs, lifts: &mut lifts, hn: None, pal: &g.world.pal, cx: cx, cy: cy, detail: true, far: false };
+                banner(&mut patch, &q);
+                faces += b.indices.len() / 3;
+            }
+        }
+        made += 1;
+        least = least.min(faces);
+        most = most.max(faces);
+    }
+    c.line(made == 200 && least == most && least > 1000, &format!("park: its long wall is whole wherever it lies and however it is turned: {} to {} faces in {} places", least, most, made));
+}
+
 // The same way on another island's ground.
 pub fn elsewhere(c: &mut Check) {
     let mut other = Game::with_options(6, true, true, true);
@@ -205,6 +239,7 @@ pub fn elsewhere(c: &mut Check) {
     if let Some(places) = found {
         if let Some(p) = &places.park {
             park(c, &mut other, &places, p);
+            across(c, &other, p);
         }
     }
 }

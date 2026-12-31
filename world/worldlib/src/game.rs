@@ -76,7 +76,7 @@ use crate::survive_sights;
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
-const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this, indoors, the figure is not drawn (look.frag)
+const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this the figure is not drawn (look.frag)
 const SQUEEZED: f64 = 52.0;
 const EYE: f64 = 60.0; // game units
 
@@ -2321,7 +2321,8 @@ impl Game {
                     dz = self.cam.alt - self.ch.lowered(self.ch.z + CHEST, crate::lying::CHEST_UP);
                 }
                 let (dx, dy) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y);
-                s.fight.unseen = self.boom.sights < survive_sights::SWAP && (s.player.indoors || self.world.blocks.hems(self.ch.x, self.ch.y, self.ch.z)) && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
+                // (out of doors too: with one's back to a house the bat hung in the air there)
+                s.fight.unseen = self.boom.sights < survive_sights::SWAP && self.squad.is_none() && (s.player.indoors || self.world.is_rich()) && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
         } else {
