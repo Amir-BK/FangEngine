@@ -7,8 +7,7 @@ cd "$(dirname "$0")/../../.."
 W=$(pwd -W); D=build/films; M=world/scenes/modes; mkdir -p $D
 export MSYS_NO_PATHCONV=1
 # film.mjs with PRE=S: first S seconds in steps of 40 ms, not kept (the long way of an airlift run at half the cost; another step is another run)
-sed -e "s#'../bridge/gameproc.mjs'#'../bridge/gameproc.mjs'#" -e 's#^if (!length) fail#for (let i = 0; i < Math.round(Number(process.env.PRE || 0) * 25); i++) await game.step(0, 40).catch(fail);\nif (!length) fail#' tools/film.mjs > build/film-pre.mjs
-sed -i "s#'../bridge/gameproc.mjs'#'../bridge/gameproc.mjs'#" build/film-pre.mjs
+sed 's#^if (!length) fail#for (let i = 0; i < Math.round(Number(process.env.PRE || 0) * 25); i++) await game.step(0, 40).catch(fail);\nif (!length) fail#' tools/film.mjs > build/film-pre.mjs
 # played NAME KEYS HOLD PRE FROM TO ENV=val ...   (TO 0: as long as the keys)
 played() {
   n=$1; keys=$2; hold=$3; pre=$4; from=$5; to=$6; shift 6
