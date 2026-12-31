@@ -28,6 +28,16 @@ struct Yard {
     rich: bool,
 }
 
+// A tent's canvas: widths from end to end, six between two frames; from the ridge to the eave; the folds of a wall.
+const TENT_ALONG: usize = 12;
+const TENT_DOWN: usize = 5;
+const TENT_FOLDS: usize = 36;
+
+// 0 at both ends and 1 in the middle.
+fn hump(t: f64) -> f64 {
+    sin(t as f32*std::f32::consts::PI) as f64
+}
+
 impl Yard {
     fn owns(&self, x: f64, y: f64) -> bool {
         let a = self.s.x + x - self.ox;
@@ -185,18 +195,32 @@ impl Yard {
     fn tent_far(&self, b: &mut Batch, x: f64, y: f64, olive: Color) {
         b.mat = MAT_CLOTH;
         for side in [-1.0,1.0] {
-            let q = |u: f64, v: f64, h: f64| self.at(x+side*u,y+v,h);
-            sheet(b,[q(0.0,-180.0,121.0),q(0.0,180.0,121.0),q(118.0,180.0,60.0),q(118.0,-180.0,60.0)],olive);
-            sheet(b,[q(111.0,-174.0,0.0),q(111.0,174.0,0.0),q(111.0,174.0,62.0),q(111.0,-174.0,62.0)],olive.scaled(0.86));
+            let roof = |i: usize, j: usize| self.tent_roof(x,y,side,i,j,0.0);
+            let fold = |k: usize, h: f64| self.tent_fold(x,y,side,k,h);
+            sheet(b,[roof(0,0),roof(TENT_ALONG,0),roof(TENT_ALONG,TENT_DOWN),roof(0,TENT_DOWN)],olive);
+            sheet(b,[fold(0,0.0),fold(TENT_FOLDS,0.0),fold(TENT_FOLDS,62.0),fold(0,62.0)],olive.scaled(0.86));
         }
+    }
+
+    // A point of a tent's roof: `i` along, `j` down, `off` out of the cloth. (From afar the tent is the outermost ones: civiccheck.)
+    fn tent_roof(&self, x: f64, y: f64, side: f64, i: usize, j: usize, off: f64) -> Vec3 {
+        let (v,t) = (-180.0+360.0*i as f64/TENT_ALONG as f64, j as f64/TENT_DOWN as f64);
+        let bay = hump((i % 6) as f64/6.0);
+        self.at(x+side*(118.0*t+off*0.45), y+v, 121.0-61.0*t-(2.5+3.5*hump(t))*bay-2.0*hump(t)+off)
+    }
+
+    // And of its wall, which hangs in folds.
+    fn tent_fold(&self, x: f64, y: f64, side: f64, k: usize, h: f64) -> Vec3 {
+        let v = -174.0+348.0*k as f64/TENT_FOLDS as f64;
+        self.at(x+side*(111.0+if k % 2 == 0 { -1.6 } else { 1.6 }*(0.4+0.6*(1.0-h/62.0))+1.5*(1.0-h/62.0)), y+v, h)
     }
 
     // An army tent, open at both ends: canvas that hangs a little between three wooden frames, walls in folds with a muddy hem, curtains tied back at the corners, ropes
     // to pegs, and in it a cot and a crate. What stops anybody is `camp`'s.
     fn tent(&self, b: &mut Batch, pal: &Pal, x: f64, y: f64) {
-        const ALONG: usize = 12; // widths of canvas from end to end, six between two frames
-        const DOWN: usize = 5; // from the ridge to the eave
-        const FOLDS: usize = 36;
+        const ALONG: usize = TENT_ALONG;
+        const DOWN: usize = TENT_DOWN;
+        const FOLDS: usize = TENT_FOLDS;
         let seed = (x*7.0+y) as i32;
         let cloth = aged(pal, 0x676a4a);
         let mud = aged(pal, 0x5a5140);
@@ -204,16 +228,9 @@ impl Yard {
         let wood = aged(pal, 0x7d6546);
         let rope = aged(pal, 0xa89b7c);
         let tone = |i: usize, j: usize| 0.93+0.11*hash2(i as i32+seed, j as i32, 7473) as f32;
-        let pi = std::f32::consts::PI;
-        let hump = |t: f64| sin(t as f32*pi) as f64;
         for side in [-1.0,1.0] {
             let q = |u: f64, v: f64, h: f64| self.at(x+side*u,y+v,h);
-            // a point of the roof: `i` along, `j` down; `off` out of the cloth
-            let roof = |i: usize, j: usize, off: f64| {
-                let (v,t) = (-180.0+360.0*i as f64/ALONG as f64, j as f64/DOWN as f64);
-                let bay = hump((i % 6) as f64/6.0);
-                q(118.0*t+off*0.45, v, 121.0-61.0*t-(2.5+3.5*hump(t))*bay-2.0*hump(t)+off)
-            };
+            let roof = |i: usize, j: usize, off: f64| self.tent_roof(x,y,side,i,j,off);
             b.mat = MAT_CLOTH;
             for i in 0..ALONG {
                 for j in 0..DOWN {
@@ -233,10 +250,7 @@ impl Yard {
             let hem: Vec<Vec3> = (0..ALONG+1).map(|i| roof(i,DOWN,0.3)).collect();
             tube(b,&hem,&vec![0.9;ALONG+1],4,cloth.scaled(0.72));
             // the wall in its folds, with two windows whose blinds are rolled up
-            let fold = |k: usize, h: f64| {
-                let v = -174.0+348.0*k as f64/FOLDS as f64;
-                q(111.0+if k % 2 == 0 { -1.6 } else { 1.6 }*(0.4+0.6*(1.0-h/62.0))+1.5*(1.0-h/62.0),v,h)
-            };
+            let fold = |k: usize, h: f64| self.tent_fold(x,y,side,k,h);
             for k in 0..FOLDS {
                 let c = cloth.scaled(0.86*tone(k,4)*if k % 2 == 0 { 0.95 } else { 1.03 });
                 sheet(b,[fold(k,9.0),fold(k+1,9.0),fold(k+1,62.0),fold(k,62.0)],c);

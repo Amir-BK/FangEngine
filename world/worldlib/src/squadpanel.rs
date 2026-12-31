@@ -16,6 +16,15 @@ const CARD: (f64, f64) = (176.0, 78.0); // and a card
 const BUTTONS: usize = 9;
 pub const AIM: u64 = 0; // in the place of a key: the right mouse button
 
+// What there is to click before they go: on the briefing, and beside an open bag.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Before {
+    Equip,
+    Go,
+    Card(usize), // counted from the top
+    Done,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Spot {
     Card(usize), // a unit
@@ -42,7 +51,46 @@ pub fn inside(r: &Rect, p: [f64; 2]) -> bool {
     p[0] >= r.x as f64 && p[1] >= r.y as f64 && p[0] < (r.x + r.w) as f64 && p[1] < (r.y + r.h) as f64
 }
 
+const BRIEFING: (f64, f64) = (620.0, 452.0);
+const SIDE: f64 = 210.0; // beside the inventory window, where its list of things to make stands elsewhere
+
 impl Squad {
+    pub fn brief_place(&self) -> Rect {
+        let (w, h) = self.view.size;
+        let u = scale(self.view.size);
+        let (wide, high) = ((BRIEFING.0 * u) as i32, (BRIEFING.1 * u) as i32);
+        Rect { x: (w - wide) / 2, y: (h - high) / 2, w: wide, h: high }
+    }
+
+    // 0: Equip, 1: Go.
+    pub fn brief_button(&self, n: usize) -> Rect {
+        let u = scale(self.view.size);
+        let p = self.brief_place();
+        let (pad, gap) = ((28.0 * u) as i32, (GAP * u) as i32);
+        let each = (p.w - 2 * pad - gap) / 2;
+        Rect { x: p.x + pad + n as i32 * (each + gap), y: p.y + p.h - pad - (HIGH * u) as i32, w: each, h: (HIGH * u) as i32 }
+    }
+
+    // Beside an open bag: the four, one under another, and under them (n = 4) the way back.
+    pub fn kit_place(&self, n: usize) -> Rect {
+        let (w, _) = self.view.size;
+        let u = scale(self.view.size);
+        let y = 58.0 + n as f64 * (CARD.1 + GAP);
+        Rect { x: w - ((EDGE + SIDE) * u) as i32, y: (y * u) as i32, w: (SIDE * u) as i32, h: (if n < 4 { CARD.1 } else { HIGH } * u) as i32 }
+    }
+
+    pub fn brief_spot(&self, p: [f64; 2]) -> Option<Before> {
+        if self.kit.is_none() {
+            return if inside(&self.brief_button(0), p) { Some(Before::Equip) } else if inside(&self.brief_button(1), p) { Some(Before::Go) } else { None };
+        }
+        for n in 0..self.cards().len() {
+            if inside(&self.kit_place(n), p) {
+                return Some(Before::Card(n));
+            }
+        }
+        if inside(&self.kit_place(4), p) { Some(Before::Done) } else { None }
+    }
+
     pub fn cards(&self) -> Vec<usize> {
         (0..self.units.len()).filter(|i| self.units[*i].ours && !self.units[*i].bound).collect()
     }

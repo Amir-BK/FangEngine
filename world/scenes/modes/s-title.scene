@@ -1,0 +1,17 @@
+# The trailer's Squad title: running low behind the four, towards the word. 6 s.
+island dead-signal km 10
+origin town
+time 16:50
+weather clear
+length 6
+text "SQUAD" at 44 0 face 180 high 7 deep 2.4 paint 150 164 96
+person brick at 4 -1.8 face 0 role scavenger gun rifle
+person magpie at 2 0.9 face 0 role scavenger gun smg
+person deacon at 6.5 2.6 face 0 role scavenger gun rifle
+person stitch at 7.5 -3.4 face 0 role scavenger gun shotgun
+at 0 brick run 34 -4
+at 0 magpie run 32 1
+at 0 deacon run 34 5
+at 0 stitch run 34 -9
+path down -1.5 0 up 0.9, 5 0 up 1.0, 14 0 up 1.3, 20 0 up 1.6
+shot 0 to 6 on down look 44 0 up 4.2 lens 22 shake 0.7

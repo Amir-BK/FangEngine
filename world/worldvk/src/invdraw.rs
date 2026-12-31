@@ -481,7 +481,7 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
     fill(gpu, all, all, PLATE, 0.86);
     under(gpu);
     let left = l.views[LEFT as usize];
-    for (k, name) in ["Around you", "Bag", "You"].iter().enumerate() {
+    for (k, name) in ["Around you", "Bag", view.whose].iter().enumerate() {
         let t = l.titles[k];
         if t.w > 0 {
             gpu.hud_words(t.x, t.y + (t.h - 7 * l.text) / 2, l.text, WHITE, 1.0, name);

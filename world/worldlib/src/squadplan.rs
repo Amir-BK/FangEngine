@@ -55,7 +55,7 @@ impl Squad {
                     let harm = w.damage * FLESH * if w.pellets > 1 && metres < 8.0 { 3.0 } else { 1.0 };
                     let mut sum = 0.0;
                     for n in 0..if burst { rules::ROUNDS } else { 1 } {
-                        sum += harm * rules::chance(u.f.aim, u.weapon, metres, aims, low, *share, n);
+                        sum += harm * rules::chance(u.f.aim, u.weapon, &u.parts, metres, aims, low, *share, n);
                     }
                     let times = (points / cost) as f64;
                     // (more than he has left is worth no more; and who is nearly done for is finished off)

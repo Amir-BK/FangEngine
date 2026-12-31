@@ -1,7 +1,7 @@
 // squadview - the camera over the ground in Squad (squad.rs, docs/design/squad.md), the pointer, and the keys and clicks that become orders. The pointer is the game's own, moved by
 // the mouse's motion (the host turns a free pointer into motion), so that a tape plays the same again.
 
-use fang::host::{Input, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_B, KEY_C, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_G, KEY_M, KEY_Q, KEY_R, KEY_RESTART, KEY_TAB, KEY_THRUST, KEY_V};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_B, KEY_C, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_G, KEY_I, KEY_M, KEY_Q, KEY_R, KEY_RESTART, KEY_TAB, KEY_THRUST, KEY_V};
 use fang::math::{cos, sin, tan, Quat, Vec3};
 use survival::npcio::wrap;
 use survival::squad::{self as rules, Say, METRE};
@@ -10,7 +10,7 @@ use survival::weapon;
 use crate::game::Game;
 use crate::squad::{ahead, flat, Phase, Squad};
 use crate::squadgrid::long;
-use crate::squadpanel::{self, Spot};
+use crate::squadpanel::{self, Before, Spot};
 use crate::squadplan::Order;
 use crate::world::World;
 
@@ -332,24 +332,58 @@ impl Squad {
         self.gives(world, Order::Walk(c));
     }
 
+    // Before they go: Enter sets out, I looks into the bags (squadkit.rs), Tab, a number or a card into another one's.
+    fn brief(&mut self, pressed: u64, click: bool) {
+        let spot = if click { self.brief_spot(self.view.pointer) } else { None };
+        let four = self.cards();
+        for (n, key) in [KEY_1, KEY_2, KEY_3, KEY_4].iter().enumerate() {
+            if (pressed & key != 0 || spot == Some(Before::Card(n))) && n < four.len() {
+                self.wants = Some(Some(four[n]));
+            }
+        }
+        if let Some(i) = self.kit {
+            if pressed & KEY_TAB != 0 {
+                let n = four.iter().position(|k| *k == i).unwrap_or(0);
+                self.wants = Some(Some(four[(n + 1) % four.len()]));
+            }
+            self.grabs = pressed & KEY_E != 0;
+            if pressed & KEY_I != 0 || spot == Some(Before::Done) {
+                self.wants = Some(None);
+            }
+            return;
+        }
+        if (pressed & (KEY_I | KEY_TAB) != 0 || spot == Some(Before::Equip)) && !four.is_empty() {
+            self.wants = Some(Some(four[0]));
+        } else if pressed & (KEY_RESTART | KEY_FIRE) != 0 || spot == Some(Before::Go) || self.auto && self.stood {
+            self.phase = Phase::Free;
+            self.say(self.chosen, Say::Picked);
+        }
+    }
+
     pub(crate) fn keys(&mut self, world: &World, input: &Input) {
         let mut pressed = input.keys & !self.held.0;
         let mut clicked = input.buttons & !self.held.1;
         self.held = (input.keys, input.buttons);
-        if pressed & KEY_Q != 0 {
+        let open = self.kit.is_some();
+        if pressed & KEY_Q != 0 && !open {
             self.view.yaw_to = wrap(self.view.yaw_to + 0.7853982);
         }
-        if pressed & KEY_E != 0 {
+        if pressed & KEY_E != 0 && !open {
             self.view.yaw_to = wrap(self.view.yaw_to - 0.7853982);
         }
-        self.moves_view(input);
         if self.phase == Phase::Brief {
-            if pressed & (KEY_RESTART | KEY_FIRE) != 0 || clicked & BUTTON_LEFT != 0 || self.auto && self.stood {
-                self.phase = Phase::Free;
-                self.say(self.chosen, Say::Picked);
+            // (with a bag open the keys and the wheel are its window's)
+            let mut only = *input;
+            if self.kit.is_some() {
+                only.keys = 0;
+                only.wheel = 0;
+                only.buttons = 0;
             }
+            self.moves_view(&only);
+            self.brief(pressed, clicked & BUTTON_LEFT != 0);
             return;
         }
+        self.moves_view(input);
         if self.over() {
             return;
         }
@@ -471,7 +505,15 @@ impl Game {
         }
         if let Some(q) = self.squad.as_mut() {
             q.dt = (input.dt as f64).min(0.1);
+            let before = q.phase == Phase::Brief;
             q.keys(&self.world, input);
+            if let (true, Some(s)) = (before, self.survival.as_mut()) {
+                if q.phase == Phase::Brief {
+                    q.equips(s);
+                } else {
+                    q.sets_out(s);
+                }
+            }
             q.follows();
         }
         let mut left = *input;

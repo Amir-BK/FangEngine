@@ -1,12 +1,14 @@
 // squad - Squad (worldlib's squad.rs): the mission begins as it should; the four by themselves bring it to an end; what a shot costs, that a wall stops it, that nobody walks
 // farther than his points go; and Enter begins again. TRACE=1 tells what goes on; GAMES=n plays n missions and says how they went (for balancing).
 
-use fang::host::{BUTTON_LEFT, KEY_1, KEY_C, KEY_FIRE, KEY_RESTART};
+use fang::host::{BUTTON_LEFT, KEY_1, KEY_2, KEY_3, KEY_C, KEY_FIRE, KEY_I, KEY_RESTART};
+use survival::item;
 use survival::squad as rules;
 use worldlib::game::Game;
 use worldlib::invwin::Rect;
 use worldlib::squad::{Act, Phase, Squad};
 use worldlib::squadplan::Order;
+use worldlib::survive::Action;
 
 use crate::harness::{input, Check};
 
@@ -23,6 +25,7 @@ fn start() -> (Game, bool) {
     g.world.large = true;
     g.set_roads(true);
     g.enable_cars();
+    g.arms_on = true;
     let ok = g.enable_squad();
     (g, ok)
 }
@@ -188,6 +191,38 @@ pub fn run(c: &mut Check) {
     };
     c.line(way(q) == q.units.len(), "squad: there is a way from the truck to every one of them, the captive in the barracks too");
     keys(&mut g, 2, 0);
+
+    // before they go: Magpie takes a red dot from the truck and leaves her grenade there
+    keys(&mut g, 2, KEY_2);
+    keys(&mut g, 2, 0);
+    let was = squad(&g).units[rules::MAGPIE].grenades;
+    if let Some(s) = g.survival.as_mut() {
+        let dot = s.loot.container.as_ref().and_then(|c| c.items.iter().position(|i| i.item == item::RED_DOT)).unwrap_or(0);
+        s.act(Action::Take(dot));
+        if let Some(c) = s.bag.find(item::GRENADE) {
+            s.act(Action::Drop(c));
+        }
+    }
+    keys(&mut g, 2, 0);
+    if let Some(s) = g.survival.as_mut() {
+        if let Some(c) = s.bag.find(item::RED_DOT) {
+            s.act(Action::Use(c));
+        }
+    }
+    keys(&mut g, 4, 0);
+    keys(&mut g, 2, KEY_3);
+    keys(&mut g, 2, 0);
+    let open = g.survival.as_ref().map_or(0, |s| s.bag.count(item::MOSIN));
+    keys(&mut g, 2, KEY_I);
+    keys(&mut g, 2, 0);
+    let shut = g.survival.as_ref().map_or(true, |s| !s.ui_open() && s.bag.count(item::MOSIN) == 0 && s.fitted.is_empty());
+    if trace {
+        let s = g.survival.as_ref().expect("a life");
+        println!("  open {} container {} mosin {} fitted {}", s.bag_open, s.loot.container.is_some(), s.bag.count(item::MOSIN), !s.fitted.is_empty());
+    }
+    let m = &squad(&g).units[rules::MAGPIE];
+    let better = rules::sight(&m.parts, 15.0) > 0.0;
+    c.line(better && was == 1 && m.grenades == 0 && open == 1 && shut, &format!("squad: what one takes from the truck and leaves there counts in the fight (red dot {}, grenades {} and {}, the next one's bag {}, shut {})", better, was, m.grenades, open, shut));
     keys(&mut g, 5, KEY_FIRE);
     keys(&mut g, 60, 0);
     if trace {

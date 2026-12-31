@@ -9,6 +9,7 @@
 use fang::math::{atan2, cos, sin};
 use fang::rng::Rng;
 use survival::blast;
+use survival::fit::Fitted;
 use survival::item;
 use survival::mode;
 use survival::npc::{self, Level, Nature, Role};
@@ -23,6 +24,7 @@ use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::people::{self, Outfit};
 use crate::squadgrid::{long, Field, Grid};
+use crate::squadkit::Packed;
 use crate::squadplan::Order;
 use crate::squadview::{Hover, View};
 use crate::survive::{EventKind, Survival, BY_ANOTHER};
@@ -67,6 +69,10 @@ pub struct Unit {
     pub who: usize, // in squad::SQUAD, or FOES
     pub f: Fighter,
     pub look: Outfit,
+    pub first: Outfit, // how it looked before anything of its clothes was changed
+    pub fitted: Fitted, // to each kind of gun it may take in hand (squadkit.rs),
+    pub parts: rules::Parts, // and to the one it has
+    pub guard: f64, // so much of a wound comes through what it wears
     pub bound: bool, // still to be cut loose
     pub at: [f64; 3],
     pub hp: f64,
@@ -138,6 +144,10 @@ pub struct Squad {
     renew: bool, // the ground is to be looked over again
     pub(crate) stood: bool, // and has been, since the last car was set down
     pub(crate) held: (u64, u8),
+    pub kit: Option<usize>, // before they go: whose bag is open,
+    pub(crate) wants: Option<Option<usize>>, // whose is to be,
+    pub(crate) grabs: bool, // E: all that is in the truck,
+    pub(crate) packed: Packed, // and what they had with them the last time
     pub(crate) dt: f64,
     pub(crate) dice: Rng,
     pub(crate) near: Vec<Obstacle>,
@@ -339,7 +349,7 @@ impl Squad {
         }
         let share = exposed(world, eye, at, low, &mut self.near).0;
         let u = &self.units[i];
-        rules::chance(u.f.aim, u.weapon, u.metres(at), aims, u.low, share, nth)
+        rules::chance(u.f.aim, u.weapon, &u.parts, u.metres(at), aims, u.low, share, nth)
     }
 
     // Who of his own side is in his line of fire?
@@ -691,6 +701,9 @@ impl Squad {
                 Some(k) => k,
                 None => continue,
             };
+            if self.kit == Some(i) {
+                continue; // (its bag is lent, and its hands are empty for so long)
+            }
             let n = &mut s.npcs.list[k];
             let by = n.hurt_by.0;
             n.said = NOTHING;
@@ -709,10 +722,13 @@ impl Squad {
                 n.needs.bleeding = 0;
                 u.bleeds = true;
             }
-            let lost = u.hp - n.needs.health;
+            let lost = (u.hp - n.needs.health) * if n.dead { 1.0 } else { u.guard };
             if lost <= 0.01 && !n.dead {
                 n.needs.health = u.hp; // (nothing heals by itself)
                 continue;
+            }
+            if !n.dead {
+                n.needs.health = u.hp - lost;
             }
             u.hp = n.needs.health.max(0.0);
             let head = [u.at[0], u.at[1], u.at[2] + 66.0];
@@ -935,10 +951,11 @@ impl Squad {
                         *t = 0.0;
                         c.fire = false;
                         let at = self.units[i].at;
-                        self.alarm(at, rules::HEARS);
+                        let quiet = rules::muffled(&self.units[i].parts);
+                        self.alarm(at, if quiet { rules::HEARS_MUFFLED } else { rules::HEARS });
                         if self.units[i].ours {
                             for u in self.units.iter_mut() {
-                                if !u.ours && u.alive && u.knows.is_none() {
+                                if !u.ours && u.alive && u.knows.is_none() && !quiet {
                                     u.knows = Some(at);
                                 }
                             }
@@ -959,7 +976,7 @@ impl Squad {
                     done = true;
                 } else if turn < 0.05 && *t > if *nth > 0 { 0.11 } else { 0.45 + 0.18 * *aims as f64 } {
                     let u = &self.units[i];
-                    let p = rules::chance(u.f.aim, u.weapon, far / METRE, *aims, low, share, *nth);
+                    let p = rules::chance(u.f.aim, u.weapon, &u.parts, far / METRE, *aims, low, share, *nth);
                     let roll = self.dice.next_f32() as f64;
                     let mut aim = to;
                     if roll < p {
@@ -1455,9 +1472,9 @@ impl Game {
 
     // The mission from its beginning.
     pub(crate) fn start_squad(&mut self) -> bool {
-        let (runs, was, auto) = match self.squad.take() {
-            Some(q) => (q.runs + 1, q.was, q.auto),
-            None => (0, self.world.edits.clone(), false),
+        let (runs, was, auto, packed) = match self.squad.take() {
+            Some(q) => (q.runs + 1, q.was, q.auto, q.packed),
+            None => (0, self.world.edits.clone(), false, Packed::new()),
         };
         let site = match self.squad_site() {
             Some(s) => s,
@@ -1550,6 +1567,10 @@ impl Game {
                 who: post.2,
                 f: f,
                 look: look,
+                first: look,
+                fitted: Fitted::new(),
+                parts: [None; 4],
+                guard: 1.0,
                 bound: mine && post.2 == rules::CAPTIVE,
                 at: at,
                 hp: f.health,
@@ -1614,12 +1635,17 @@ impl Game {
             renew: true, // (the cars stand in the way only a few steps later)
             stood: false,
             held: (!0, 0xff),
+            kit: None,
+            wants: None,
+            grabs: false,
+            packed: packed,
             dt: 0.0,
             dice: Rng::new(0x5a17 ^ runs.wrapping_mul(0x9e37_79b1) | 1),
             near: Vec::new(),
             runs: runs,
             was: was,
         };
+        q.equip(s);
         q.feel(s);
         self.squad = Some(q);
         true

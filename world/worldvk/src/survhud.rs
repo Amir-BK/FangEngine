@@ -296,7 +296,16 @@ impl SurvHud {
 
     // Once a frame, after Game::update and before the survival step: `events` are those of the last step, each seen once.
     pub fn update(&mut self, input: &Input, game: &mut Game) {
-        let outfit = game.ch.outfit;
+        // (in Squad the window is that of whoever is being equipped, and its pointer the game's own)
+        let kit = game.squad_kit().map(|k| k.look);
+        let at = game.squad.as_ref().map_or([0.0; 2], |q| q.view.pointer);
+        let outfit = kit.unwrap_or(game.ch.outfit);
+        let mut led = *input;
+        if kit.is_some() && self.win.open {
+            led.dx = at[0] as i32 - self.win.px;
+            led.dy = at[1] as i32 - self.win.py;
+        }
+        let input = &led;
         let s = match game.survival.as_mut() {
             Some(s) => s,
             None => return,

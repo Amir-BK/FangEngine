@@ -115,7 +115,7 @@ the island, the people, the zombies, the vehicles, the weapons and the fire; wha
 | | |
 |---|---|
 | ![A parachute over a small island with one town](docs/play-royale.jpg) | ![Four fighters at the gate of a base, with their cards and buttons](docs/play-squad.jpg) |
-| **Battle Royale**: twenty jump from a biplane, a circle closes, one is left. The others are bots who loot, take cover and hunt each other. **Zombie Royale** is the same among the dead. | **Squad**: turn-based tactics after Jagged Alliance. Four hired hands against a walled base: points for each step and shot, cover that counts, interrupts, and roofs that come off where you look in. |
+| **Battle Royale**: twenty jump from a biplane, a circle closes, one is left. The others are bots who loot, take cover and hunt each other. **Zombie Royale** is the same among the dead. | **Squad**: turn-based tactics after Jagged Alliance. Equip four hired hands, then take a walled base: points for each step and shot, cover that counts, interrupts, and roofs that come off where you look in. |
 | ![A helicopter on its way to a town, with its instruments](docs/play-airlift.jpg) | ![A horde between burning houses](docs/play-onslaught.jpg) |
 | **Airlift**: carry supplies between walled colonies by helicopter, with a hook on a line, a flight model that forgives little, and swarms that follow the noise you make. | **Onslaught**: a survivor-like. The gun fires by itself, each level gives a choice of three cards, and the horde beats down doors, walls and whole houses to get at you. |
 | ![A zombie has hold of the player before a police station](docs/play-survival.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
