@@ -1,0 +1,11 @@
+# A pickup comes through a garden fence straight at the lens. Cut: 4.55 to 5.95 s.
+island dead-signal km 10
+origin town
+time 17:00
+weather clear
+length 7
+path a 75 -125, 110 -125, 170 -125
+vehicle v1 pickup at 75 -125 paint 1
+person p1 in v1
+at 0 v1 drive a speed 80 through
+shot 0 to 7 at 122.5 -127.6 up 0.45 look 108 -125 up 0.9 lens 22 shake 1.2

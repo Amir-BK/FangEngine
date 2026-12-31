@@ -1,0 +1,22 @@
+# A truck ploughs through signs, bins, benches and bushes, straight at a low lens.
+island dead-signal km 10
+origin airfield
+time 16:00
+weather clear
+weathering 40
+length 12
+path a -90 0, -40 0, 20 0, 90 0
+vehicle v1 truck at -90 0 paint 4
+person p1 in v1
+at 0 do place sign {-4 -1.5}
+at 0 do place bin {-3 0.5}
+at 0 do place bench {-1 1.6}
+at 0 do place bin {0 -0.6}
+at 0 do place sign {1.5 1}
+at 0 do place shrub {3 -1}
+at 0 do place shrub {3.5 1.2}
+at 0 do place bin {5 0}
+at 0 do place sign {6 -1.4}
+at 0 do place mailbox {7 0.8}
+at 0 v1 drive a speed 90 through
+shot 0 to 12 at 8.5 2.9 up 0.5 look -3 0 up 1.1 lens 20 shake 1.2
