@@ -1,0 +1,80 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "ray.glsl"
+// Puts light and surfaces together, takes the frame before along to smooth edges, and beside it adds up the frames as they are while
+// nothing moves. Two sums: one of the smoothed frames, later ones for more (soon clean, and its edges are true), and one of the plain ones,
+// which after half a minute is the picture itself, without any smoothing.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+vec3 ycc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 rgb(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 squash(vec3 c) { return c / (1.0 + lum(c)); }
+vec3 wide(vec3 c) { return c / max(1.0 - lum(c), 1e-4); }
+
+vec3 mixed(ivec2 p, int from) {
+    vec3 c = imageLoad(u_img[F_DIFF + from], p).rgb * imageLoad(u_img[ALB], p).rgb + imageLoad(u_img[F_SPEC + from], p).rgb * imageLoad(u_img[SALB], p).rgb;
+    vec3 air = vec3(0.0); float w = 0.0;
+    for (int k = 0; k < 9; k++) {
+        ivec2 q = clamp(p + (ivec2(k % 3, k / 3) - 1) * 5, ivec2(0), ivec2(f.right.w, f.up.w) - 1);
+        air += imageLoad(u_img[H_AIR + pc.a.x], q).rgb; w += 1.0;
+    }
+    return (c + imageLoad(u_img[GLOW], p).rgb) * imageLoad(u_img[AIR], p).a + air / w;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy), top = ivec2(f.right.w, f.up.w) - 1;
+    if (any(greaterThan(px, top))) return;
+    int now = pc.a.x, was = 1 - now, from = pc.a.y;
+    vec3 c = mixed(px, from);
+    float ex = 1.0 / max(imageLoad(u_img[EYE], ivec2(0)).x, 1e-4);
+    // edges
+    vec3 here = squash(c * ex * 0.2), m1 = vec3(0.0), m2 = vec3(0.0);
+    float near = 1e9; ivec2 np = px;
+    for (int k = 0; k < 9; k++) {
+        ivec2 q = clamp(px + ivec2(k % 3, k / 3) - 1, ivec2(0), top);
+        float z = imageLoad(u_img[PLACE + now], q).w;
+        if (z < near) { near = z; np = q; }
+        if ((k & 1) == 0) { vec3 y = ycc(squash(mixed(q, from) * ex * 0.2)); m1 += y / 5.0; m2 += y * y / 5.0; }
+    }
+    vec3 b = before(imageLoad(u_img[PLACE + now], np).xyz);
+    vec2 uv = (vec2(px) + 0.5) / vec2(top + 1);
+    vec3 self = before(imageLoad(u_img[PLACE + now], np).xyz);
+    vec2 own = (vec2(np) + 0.5 + f.jitter.xy) / vec2(top + 1);
+    vec2 at = uv + (b.xy - own);
+    vec3 r = here;
+    if (f.p_eye.w > 0.5 && b.z > 0.0 && all(greaterThan(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)))) {
+        // Catmull and Rom's curve through the old picture, in five looks
+        vec2 size = vec2(top + 1), p = at * size, t1 = floor(p - 0.5) + 0.5, u = p - t1;
+        vec2 w0 = u * (-0.5 + u * (1.0 - 0.5 * u)), w1 = 1.0 + u * u * (-2.5 + 1.5 * u), w2 = u * (0.5 + u * (2.0 - 1.5 * u)), w3 = u * u * (-0.5 + 0.5 * u);
+        vec2 w12 = w1 + w2, t0 = (t1 - 1.0) / size, t3 = (t1 + 2.0) / size, t12 = (t1 + w2 / w12) / size;
+        vec4 h = vec4(textureLod(u_smp[H_TAA + was], vec2(t12.x, t0.y), 0.0).rgb, 1.0) * w12.x * w0.y + vec4(textureLod(u_smp[H_TAA + was], vec2(t0.x, t12.y), 0.0).rgb, 1.0) * w0.x * w12.y
+            + vec4(textureLod(u_smp[H_TAA + was], t12, 0.0).rgb, 1.0) * w12.x * w12.y + vec4(textureLod(u_smp[H_TAA + was], vec2(t3.x, t12.y), 0.0).rgb, 1.0) * w3.x * w12.y
+            + vec4(textureLod(u_smp[H_TAA + was], vec2(t12.x, t3.y), 0.0).rgb, 1.0) * w12.x * w3.y;
+        vec3 o = ycc(squash(max(h.rgb / h.a, 0.0) * ex * 0.2)), sd = sqrt(max(m2 - m1 * m1, 0.0)) * 1.25;
+        if (f.jitter.z < 8.0) o = clamp(o, m1 - sd, m1 + sd);
+        r = mix(rgb(o), here, f.jitter.z > 8.0 ? 0.05 : 0.1);
+    }
+    vec3 taa = wide(max(r, 0.0)) / (ex * 0.2);
+    if (any(isnan(taa)) || any(isinf(taa))) taa = c;
+    imageStore(u_img[H_TAA + now], px, vec4(taa, 1.0));
+    // the plain sum
+    vec4 air = imageLoad(u_img[AIR], px);
+    vec3 raw = (imageLoad(u_img[DIFF], px).rgb * imageLoad(u_img[ALB], px).rgb + imageLoad(u_img[SPEC], px).rgb * imageLoad(u_img[SALB], px).rgb + imageLoad(u_img[GLOW], px).rgb) * air.a + air.rgb;
+    if (any(isnan(raw)) || any(isinf(raw))) raw = vec3(0.0);
+    float n = f.jitter.z;
+    vec4 sum = n < 0.5 ? vec4(0.0) : imageLoad(u_img[SUM], px);
+    sum += vec4(raw, 1.0);
+    imageStore(u_img[SUM], px, sum);
+    vec4 soft = n < 0.5 ? vec4(0.0) : imageLoad(u_img[SOFT], px);
+    if (!any(isnan(c)) && !any(isinf(c))) soft = mix(soft, vec4(c, 1.0), 3.0 / (n + 3.0)); // (a weight that grows with the square of the frame)
+    imageStore(u_img[SOFT], px, soft);
+    int show = int(f.room_hi.w);
+    vec3 pic = mix(taa, soft.rgb / max(soft.a, 1e-4), smoothstep(8.0, 60.0, n));
+    pic = mix(pic, sum.rgb / sum.a, smoothstep(1500.0, 4000.0, n));
+    if (show == 1) pic = raw;
+    if (show == 2) pic = sum.rgb / sum.a;
+    if (show == 3) pic = imageLoad(u_img[ALB], px).rgb + imageLoad(u_img[SALB], px).rgb * 0.5;
+    if (show == 4) pic = imageLoad(u_img[NORM + now], px).rgb * 0.5 + 0.5;
+    if (show == 5) pic = taa;
+    imageStore(u_img[HDR], px, vec4(pic, 1.0));
+}

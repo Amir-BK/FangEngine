@@ -18,7 +18,7 @@ or ties one down changes its row here. It goes on from the layers of `worldlib` 
 |---|---|
 | **No renderer at all** | `worldgen` `gamerules_rs` `fangnet` `fangsound`, and the multiplayer server's `wire` `gate` `areas` `minds` `gamerules` |
 | **`fang` only:** numbers, triangles, text. Whoever uses them chooses the renderer | `rattlib` `fangsynth` `fangecho` `flightlib` `survival` `worldlib`, and `netplay` (with `fangnet`) |
-| **`fangvk`** | `rattlib-vk`, `worldvk` (the game one plays), and the examples `picturesvk` `rollervk` `starlanevk` |
+| **`fangvk`** | `rattlib-vk`, `fangray` (which brings its own device, with ray cores) with the example `warehouse`, `worldvk` (the game one plays), and the examples `picturesvk` `rollervk` `starlanevk` |
 
 So all that the game *is* exists without Vulkan: `worldlib` makes the triangles of houses, cars and people, and the program `world` draws them in software. What
 exists on the graphics card only is the richer look: shadows, patterns on materials, clouds, water, weather, night, the far view.
@@ -76,6 +76,7 @@ them. They can be used from this repository.
 | Survival's rules | `survival` | no | a crate of its own, not tried | it is this game's rules: no plugin is planned |
 | Buildings and rooms | `worldlib`: most of the layer `world` | no | tied | 100 modules that use each other in circles; not soon |
 | Sky, weather, night, trees, streets, water | `fangvk`'s shaders, `worldvk`, `worldlib`, `worldgen` | **yes** | tied | a way to add a pass from outside |
+| Textured models, light by rays | `fangray` | **yes**, 1.2 with ray cores | new on 31 December 2026; `fangray::model` needs `fang` only | cannot be a package; not tried with Rattle |
 | Window, sound device, network | `fangvk` `fangsound` `fangnet` | is it, or beside it | engine modules, usable from the repository | cannot be packages |
 
 About twenty links in `worldlib` still go up from one layer to a higher one; `layers.txt` lists them with what would undo each.

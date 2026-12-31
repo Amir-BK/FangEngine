@@ -1,0 +1,423 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#include "ray.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT u_scene;
+
+// ---- numbers by chance: Sobol points, scrambled by Owen's method for each pixel and pair of dimensions ----
+uint g_seed, g_index, g_dim;
+uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+uint owen(uint x, uint s) { x = bitfieldReverse(x); x += s; x ^= x * 0x6c50b47cu; x ^= x * 0xb82f1e52u; x ^= x * 0xc7afe638u; x ^= x * 0x8d22f6e6u; return bitfieldReverse(x); }
+uint sobol1(uint i) { uint r = 0u; for (uint v = 1u << 31; i != 0u; i >>= 1, v ^= v >> 1) if ((i & 1u) != 0u) r ^= v; return r; }
+vec2 rnd2() {
+    uint s = hash(g_seed ^ (g_dim++ * 0x9e3779b9u));
+    uint i = owen(g_index, s);
+    uvec2 p = uvec2(owen(bitfieldReverse(i), hash(s ^ 0x1f83d9abu)), owen(sobol1(i), hash(s ^ 0x5be0cd19u)));
+    return (vec2(p >> 8) + 0.5) / 16777216.0;
+}
+float rnd() { return rnd2().x; }
+
+// ---- surfaces ----
+struct Surf { vec3 p, ng, n; vec3 alb, f0, emit; float rough, t, metal, see; bool out_side; };
+
+mat3 basis(vec3 n) {
+    float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;
+    return mat3(vec3(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3(b, s + n.y * n.y * a, -n.y), n);
+}
+
+vec2 unorm2(uint w) { return max(vec2(ivec2(int(w << 16) >> 16, int(w) >> 16)) / 32767.0, -1.0); }
+
+vec4 tex(int t, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(u_tex[nonuniformEXT(t)], uv, dx, dy); }
+
+// the nearest surface along the ray; width: the cone's width at the start, spread: how it grows a metre
+uint g_ray = 0u; // flags for the next rays: past some layers of film the rest of it is left out
+bool strike(vec3 o, vec3 d, float tmax, float width, float spread, out Surf s) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, u_scene, g_ray, 0xff, o, 0.0, d, tmax);
+    while (rayQueryProceedEXT(q)) rayQueryConfirmIntersectionEXT(q); // (what light goes through is a surface here)
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    Geo g = b_geo.g[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true)];
+    uint k = g.first + 3u * rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+    vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
+    mat4x3 m = rayQueryGetIntersectionObjectToWorldEXT(q, true);
+    vec3 p[3], n[3], tg[3]; vec2 uv[3]; float side = 1.0;
+    for (int i = 0; i < 3; i++) {
+        uint a = (g.verts + b_idx.i[k + i]) * 8u;
+        p[i] = uintBitsToFloat(uvec3(b_vert.w[a], b_vert.w[a + 1u], b_vert.w[a + 2u]));
+        uv[i] = uintBitsToFloat(uvec2(b_vert.w[a + 3u], b_vert.w[a + 4u]));
+        n[i] = octa(unorm2(b_vert.w[a + 5u]));
+        tg[i] = octa(unorm2(b_vert.w[a + 6u]));
+        if (i == 0) side = uintBitsToFloat(b_vert.w[a + 7u]);
+    }
+    vec3 w = vec3(1.0 - bc.x - bc.y, bc);
+    vec3 e1 = mat3(m) * (p[1] - p[0]), e2 = mat3(m) * (p[2] - p[0]);
+    s.t = rayQueryGetIntersectionTEXT(q, true);
+    s.p = m * vec4(p[0] * w.x + p[1] * w.y + p[2] * w.z, 1.0);
+    vec3 cr = cross(e1, e2);
+    s.ng = normalize(cr);
+    vec3 nn = normalize(mat3(m) * (n[0] * w.x + n[1] * w.y + n[2] * w.z)); // (instances are turned and scaled evenly, never sheared)
+    vec3 tt = mat3(m) * (tg[0] * w.x + tg[1] * w.y + tg[2] * w.z);
+    if (dot(nn, s.ng) < 0.0) s.ng = -s.ng;
+    s.out_side = dot(s.ng, d) < 0.0;
+    if (!s.out_side) { s.ng = -s.ng; nn = -nn; }
+    Mat mt = b_mat.m[g.mat];
+    vec2 u = uv[0] * w.x + uv[1] * w.y + uv[2] * w.z;
+    // the cone's footprint on the surface, as two directions, and what they are in the texture
+    float r = width + spread * s.t;
+    vec3 a1 = d - dot(s.ng, d) * s.ng;
+    if (dot(a1, a1) < 1e-8) a1 = basis(s.ng)[0];
+    vec3 q1 = a1 - dot(d, a1) * d;
+    a1 *= r / max(length(q1), 1e-4 * length(a1));
+    vec3 a2 = cross(s.ng, a1);
+    a2 *= r / max(length(a2), 1e-9);
+    float ia = 1.0 / max(dot(cr, cr), 1e-20);
+    vec2 d1 = uv[1] - uv[0], d2 = uv[2] - uv[0];
+    vec2 dx = (dot(cross(a1, e2), cr) * d1 + dot(cross(e1, a1), cr) * d2) * ia;
+    vec2 dy = (dot(cross(a2, e2), cr) * d1 + dot(cross(e1, a2), cr) * d2) * ia;
+    vec4 base = mt.base;
+    if (mt.tex.x >= 0) base *= tex(mt.tex.x, u, dx, dy);
+    vec3 orm = vec3(1.0, mt.rtin.x, mt.emit_metal.w);
+    if (mt.tex.z >= 0) orm *= tex(mt.tex.z, u, dx, dy).rgb;
+    s.n = nn;
+    if (mt.tex.y >= 0) {
+        vec2 xy = (tex(mt.tex.y, u, dx, dy).rg * 2.0 - 1.0) * mt.rtin.w;
+        vec3 t = tt - nn * dot(nn, tt);
+        if (dot(t, t) > 1e-12) {
+            t = normalize(t);
+            float z2 = 1.0 - dot(xy, xy);
+            vec3 bt = cross(nn, t) * side * (s.out_side ? 1.0 : -1.0);
+            s.n = normalize(t * xy.x + bt * xy.y + nn * sqrt(max(z2, 0.02)));
+            // what the mipmaps smoothed away of the bumps is roughness
+            orm.y = sqrt(clamp(orm.y * orm.y + 0.25 * max(length(dx) * float(textureSize(u_tex[nonuniformEXT(mt.tex.y)], 0).x) - 1.0, 0.0) * 0.02 * dot(xy, xy), 0.0, 1.0));
+        }
+    }
+    // a bumped normal must not look away from the eye
+    float nv = dot(s.n, -d);
+    if (nv < 0.02) s.n = normalize(s.n - d * (0.02 - nv));
+    s.see = mt.rtin.y;
+    s.metal = orm.z;
+    s.rough = clamp(orm.y, 0.045, 1.0);
+    s.alb = base.rgb * (1.0 - s.metal);
+    s.f0 = mix(vec3(0.04), base.rgb, s.metal);
+    s.emit = s.out_side ? mt.emit_metal.rgb : vec3(0.0);
+    return true;
+}
+
+// how much light gets from one place to another; film and glass take a little
+vec3 clear_to(vec3 o, vec3 d, float tmax) {
+    rayQueryEXT q;
+    vec3 c = vec3(1.0);
+    rayQueryInitializeEXT(q, u_scene, gl_RayFlagsTerminateOnFirstHitEXT, 0xff, o, 0.0, d, tmax);
+    while (rayQueryProceedEXT(q)) {
+        Geo g = b_geo.g[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false)];
+        c *= 0.93 * mix(vec3(1.0), b_mat.m[g.mat].base.rgb, 0.3);
+    }
+    return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? c : vec3(0.0);
+}
+
+vec3 off(vec3 p, vec3 n) { return p + n * (2e-5 + 3e-6 * max(abs(p.x), max(abs(p.y), abs(p.z)))) * 4.0; }
+
+// ---- the world outside ----
+float noise(vec2 p) {
+    vec2 i = floor(p), u = fract(p); u = u * u * (3.0 - 2.0 * u);
+    #define H(o) (float(hash(uint(int(i.x) + (o).x) * 73856093u ^ uint(int(i.y) + (o).y) * 19349663u) >> 8) / 16777216.0)
+    return mix(mix(H(ivec2(0, 0)), H(ivec2(1, 0)), u.x), mix(H(ivec2(0, 1)), H(ivec2(1, 1)), u.x), u.y);
+}
+vec3 outside(vec3 d, bool sharp) {
+    float mu = max(dot(d, f.sun.xyz), 0.0);
+    float up = max(d.y, 0.0);
+    vec3 c = mix(f.sky.rgb, f.haze.rgb, pow(1.0 - up, 5.0)) * f.sky.w;
+    c += f.sun_rad.rgb * (0.012 * pow(mu, 8.0) + 0.05 * pow(mu, 160.0));
+    if (sharp && d.y > 0.02) {
+        vec2 q = d.xz / (d.y + 0.12) * 1.7;
+        float cl = 0.0, a = 0.5;
+        for (int i = 0; i < 5; i++) { cl += a * noise(q); q = q * 2.13 + 7.7; a *= 0.5; }
+        c = mix(c, (f.haze.rgb * 1.25 + f.sun_rad.rgb * 0.045) * max(f.sky.w, 0.02), smoothstep(0.48, 0.8, cl) * smoothstep(0.02, 0.2, d.y));
+    }
+    float hill = sharp ? 0.035 + 0.05 * noise(vec2(atan(d.x, d.z) * 9.0, 3.0)) + 0.012 * noise(vec2(atan(d.x, d.z) * 90.0, 9.0)) : 0.05;
+    if (d.y < hill) {
+        vec3 lit = f.sun_rad.rgb * max(f.sun.y, 0.0) / PI + (f.sky.rgb * 0.5 + f.haze.rgb * 0.5) * f.sky.w;
+        vec3 g = d.y < 0.0 ? vec3(0.24, 0.23, 0.21) : vec3(0.05, 0.075, 0.03);
+        c = mix(g * lit, c, d.y < 0.0 ? 0.12 * smoothstep(-0.2, 0.0, d.y) : 0.35);
+    }
+    return c;
+}
+
+// ---- how surfaces throw light back ----
+float d_ggx(float nh, float a) { float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
+float v_ggx(float nl, float nv, float a) { float a2 = a * a; return 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); }
+vec3 fres(vec3 f0, float c) { float x = 1.0 - c, x2 = x * x; return f0 + (1.0 - f0) * x2 * x2 * x; }
+vec3 env(vec3 f0, float rough, float nv) { // the whole of it over all directions (Karis' fit)
+    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * a + r.zw;
+    return max(f0 * ab.x + ab.y, 1e-3);
+}
+vec3 vndf(vec3 v, float a, vec2 r) { // Heitz 2018
+    vec3 h = normalize(vec3(a * v.xy, v.z));
+    float l = dot(h.xy, h.xy);
+    vec3 t1 = l > 0.0 ? vec3(-h.y, h.x, 0.0) / sqrt(l) : vec3(1.0, 0.0, 0.0), t2 = cross(h, t1);
+    float q = sqrt(r.x), ph = 2.0 * PI * r.y, x = q * cos(ph), s = 0.5 * (1.0 + h.z);
+    float y = mix(sqrt(1.0 - x * x), q * sin(ph), s);
+    vec3 n = x * t1 + y * t2 + sqrt(max(0.0, 1.0 - x * x - y * y)) * h;
+    return normalize(vec3(a * n.xy, max(1e-6, n.z)));
+}
+
+const float MIRROR = 0.28; // smoother than this, lamps and sky are found by the reflected ray and not by aiming at them
+
+// light straight from the sun, the lamps and the openings; the dull part without the surface's colour, the shine with it
+void lit_by(Surf s, vec3 v, int tries, out vec3 dull, out vec3 shine) {
+    dull = vec3(0.0); shine = vec3(0.0);
+    float nv = max(dot(s.n, v), 1e-3), a = s.rough * s.rough;
+    vec3 o = off(s.p, s.ng);
+    vec3 full = 1.0 - env(s.f0, s.rough, nv); // what the shine leaves for the dull part
+    if (f.sun_rad.r > 0.0) {
+        vec2 r = rnd2();
+        float ph = 2.0 * PI * r.y;
+        vec3 l = normalize(f.sun.xyz + basis(f.sun.xyz) * vec3(vec2(cos(ph), sin(ph)) * sqrt(r.x) * f.sun.w, 0.0));
+        float nl = dot(s.n, l);
+        if (nl > 0.0 && dot(s.ng, l) > 0.0) {
+            vec3 c = clear_to(o, l, 1000.0);
+            if (c.r > 0.0) {
+                vec3 h = normalize(l + v);
+                float as = max(a, 0.02);
+                dull += c * f.sun_rad.rgb * nl / PI * full;
+                shine += c * f.sun_rad.rgb * nl * fres(s.f0, max(dot(h, v), 0.0)) * d_ggx(max(dot(s.n, h), 0.0), as) * v_ggx(nl, nv, as);
+            }
+        }
+    }
+    int n = int(f.haze.w);
+    if (n == 0) return;
+    int m = min(tries, n);
+    float sum = 0.0, best_p = 0.0, best_t = 0.0;
+    vec3 bd = vec3(0.0), bs = vec3(0.0), bl = vec3(0.0);
+    float shift = rnd();
+    vec2 at = rnd2();
+    float pick = rnd();
+    for (int i = 0; i < m; i++) {
+        int k = m == n ? i : int((float(i) + shift) / float(m) * float(n));
+        Light q = b_light.l[min(k, n - 1)];
+        vec2 e = fract(at + float(i) * vec2(0.75487767, 0.56984029)) * 2.0 - 1.0;
+        vec3 to = q.at.xyz + q.u.xyz * e.x + q.v.xyz * e.y - s.p;
+        float d2 = dot(to, to), t = sqrt(d2);
+        vec3 l = to / t, cr = cross(q.u.xyz, q.v.xyz);
+        float nl = dot(s.n, l), face = -dot(cr, l) * 4.0; // (area times cosine)
+        if (nl <= 0.0 || face <= 0.0 || dot(s.ng, l) <= 0.0) continue;
+        vec3 rad = q.at.w > 0.5 ? outside(l, false) * q.rad.rgb : q.rad.rgb;
+        vec3 e0 = rad * nl * face / max(d2, 0.01);
+        vec3 cd = e0 / PI * full, cs = vec3(0.0);
+        if (s.rough >= MIRROR) {
+            vec3 h = normalize(l + v);
+            cs = e0 * fres(s.f0, max(dot(h, v), 0.0)) * d_ggx(max(dot(s.n, h), 0.0), a) * v_ggx(nl, nv, a);
+        }
+        float w = lum(cd * s.alb + cs) + 1e-6 * lum(cd);
+        if (w <= 0.0) continue;
+        sum += w;
+        if (pick * sum < w) { pick = clamp(pick * sum / w, 0.0, 0.999999); best_p = w; bd = cd; bs = cs; bl = l; best_t = q.at.w > 0.5 ? 1000.0 : t; }
+        else pick = clamp((pick * sum - w) / max(sum - w, 1e-12), 0.0, 0.999999);
+    }
+    if (best_p > 0.0) {
+        vec3 c = clear_to(o, bl, best_t - 2e-3) * (sum / best_p) * (float(n) / float(m));
+        dull += bd * c;
+        shine += bs * c;
+    }
+}
+
+bool inside(vec3 p) { return all(greaterThan(p, f.room_lo.xyz)) && all(lessThan(p, f.room_hi.xyz)); }
+
+// follows a path on from a ray and gives the light it brings; hit: how far the first surface was
+vec3 follow(vec3 o, vec3 d, bool mirror, float width, float spread, float least, int bounces, out float hit) {
+    vec3 sum = vec3(0.0), thr = vec3(1.0);
+    hit = 30.0;
+    bool counted = false;
+    int films = 0;
+    g_ray = 0u;
+    for (int b = 0; b < bounces;) {
+        Surf s;
+        if (!strike(o, d, 1000.0, width, spread, s)) {
+            if (mirror || !inside(o)) sum += thr * outside(d, false);
+            break;
+        }
+        if (!counted) { hit = s.t; counted = true; }
+        if (mirror) sum += thr * s.emit;
+        width += spread * s.t;
+        if (s.see > 0.0) { // film or glass: straight on, or thrown back
+            float fr = 0.04 + 0.96 * pow(1.0 - abs(dot(s.n, d)), 5.0);
+            if (rnd() < fr) { d = reflect(d, s.n); if (dot(d, s.ng) <= 0.0) break; o = off(s.p, s.ng); mirror = true; }
+            else { thr *= mix(vec3(1.0), s.alb + s.f0 * 0.2, 0.3); o = off(s.p, -s.ng); }
+            if (++films > 3) g_ray = gl_RayFlagsCullNoOpaqueEXT;
+            continue;
+        }
+        if (!inside(s.p)) { sum += thr * s.alb * 0.5 * (f.haze.rgb + f.sky.rgb) * f.sky.w; }
+        s.rough = max(s.rough, least);
+        vec3 v = -d, dull, shine;
+        lit_by(s, v, 4, dull, shine);
+        sum += thr * (dull * s.alb + shine);
+        if (b == bounces - 1) break;
+        float nv = max(dot(s.n, v), 1e-3);
+        vec3 fe = env(s.f0, s.rough, nv), da = s.alb * (1.0 - fe);
+        float ps = clamp(lum(fe) / (lum(fe) + lum(da) + 1e-6), 0.08, s.metal > 0.95 ? 1.0 : 0.92);
+        if (rnd() < ps) {
+            mat3 bs = basis(s.n);
+            float a = s.rough * s.rough;
+            vec3 h = bs * vndf(v * bs, a, rnd2()), l = reflect(-v, h);
+            float nl = dot(s.n, l);
+            if (nl <= 0.0 || dot(s.ng, l) <= 0.0) break;
+            thr *= fres(s.f0, max(dot(v, h), 0.0)) * (2.0 * nl * v_ggx(nl, nv, a) * 2.0 * nv / (2.0 * nv / (nv + sqrt(a * a + (1.0 - a * a) * nv * nv)))) / ps;
+            mirror = s.rough < MIRROR;
+            spread += a * 0.5;
+            d = l;
+        } else {
+            vec2 r = rnd2();
+            float ph = 2.0 * PI * r.y, q = sqrt(r.x);
+            d = normalize(basis(s.n) * vec3(q * cos(ph), q * sin(ph), sqrt(max(1.0 - r.x, 0.0))));
+            if (dot(s.ng, d) <= 0.0) break;
+            thr *= da / (1.0 - ps);
+            mirror = false;
+            spread += 0.3;
+            least = max(least, 0.5);
+        }
+        o = off(s.p, s.ng);
+        if (b > 1) {
+            float live = clamp(max(thr.r, max(thr.g, thr.b)), 0.05, 0.95);
+            if (rnd() > live) break;
+            thr /= live;
+        }
+        b++;
+    }
+    g_ray = 0u;
+    return sum;
+}
+
+vec3 tame(vec3 c, float top) { float l = lum(c); return l > top ? c * (top / l) : (l >= 0.0 ? c : vec3(0.0)); }
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(f.right.w) || px.y >= int(f.up.w)) return;
+    int now = pc.a.x;
+    g_seed = hash(uint(px.x) * 0x1f1f1f1fu ^ hash(uint(px.y)));
+    g_index = uint(f.fwd.w);
+    g_dim = 0u;
+    vec2 at = (vec2(px) + 0.5 + f.jitter.xy) / vec2(f.right.w, f.up.w) * 2.0 - 1.0;
+    vec3 d = f.fwd.xyz + f.right.xyz * at.x - f.up.xyz * at.y;
+    vec3 o = f.eye.xyz;
+    if (f.lens.x > 0.0) { // a lens of some width: sharp at the focus distance only
+        vec2 r = rnd2();
+        float ph = 2.0 * PI * r.y, q = sqrt(r.x) * f.lens.x;
+        vec3 aim = o + d * f.lens.y;
+        o += normalize(f.right.xyz) * cos(ph) * q + normalize(f.up.xyz) * sin(ph) * q;
+        d = aim - o;
+    }
+    d = normalize(d);
+    vec3 thr = vec3(1.0), glow = vec3(0.0);
+    vec3 start = o;
+    float far = 0.0, spread = f.eye.w;
+    Surf s;
+    bool got = false;
+    float gone = 0.0;
+    for (int i = 0; i < 10; i++) {
+        g_ray = i < 7 ? 0u : gl_RayFlagsCullNoOpaqueEXT;
+        if (!strike(o, d, 1000.0, spread * gone, spread, s)) break;
+        gone += s.t;
+        if (s.see <= 0.0) { got = true; break; }
+        vec3 m = reflect(d, s.n);
+        float fr = 0.04 + 0.96 * pow(1.0 - abs(dot(s.n, d)), 5.0), h;
+        if (i < 2 && dot(m, s.ng) > 0.0) { // what the film mirrors, and the sun in it
+            Surf fs = s; fs.alb = vec3(0.0); fs.f0 = vec3(0.04); fs.rough = 0.3;
+            vec3 du, sh; lit_by(fs, -d, 4, du, sh);
+            glow += tame(thr * (fr * follow(off(s.p, s.ng), m, true, spread * gone, spread, 0.2, 2, h) + sh), 30.0);
+        }
+        thr *= (1.0 - fr) * mix(vec3(1.0), s.alb + s.f0 * 0.2, 0.25);
+        o = off(s.p, -s.ng);
+    }
+    g_ray = 0u;
+    vec3 dull = vec3(0.0), shine = vec3(0.0);
+    float hd = 0.0, hs = 0.0;
+    if (!got) {
+        gone = 1000.0;
+        glow += thr * outside(d, true);
+        float c = dot(d, f.sun.xyz);
+        if (c > sqrt(1.0 - f.sun.w * f.sun.w)) glow += thr * min(f.sun_rad.rgb / (PI * f.sun.w * f.sun.w), vec3(400.0));
+        imageStore(u_img[NORM + now], px, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(u_img[PLACE + now], px, vec4(start + d * 1000.0, 1e5));
+        imageStore(u_img[ALB], px, vec4(0.0));
+        imageStore(u_img[SALB], px, vec4(0.0));
+    } else {
+        glow += thr * s.emit;
+        vec3 v = -d;
+        float nv = max(dot(s.n, v), 1e-3);
+        vec3 fe = env(s.f0, s.rough, nv);
+        int n = max(int(f.jitter.w), 1);
+        bool in_room = inside(s.p);
+        // single paths that found something very bright would stay as dots for minutes: they are held to some times what the eye is used to
+        float eye = imageLoad(u_img[EYE], ivec2(0)).x, cap = eye > 0.0 ? 60.0 * eye : 30.0, cap0 = max(2.0 * cap, 0.4 * lum(f.sun_rad.rgb));
+        for (int k = 0; k < n; k++) {
+            g_index = uint(f.fwd.w) * uint(n) + uint(k);
+            g_dim = 16u;
+            vec3 du, sh;
+            lit_by(s, v, 12, du, sh);
+            if (!in_room) du += 0.5 * (f.haze.rgb + f.sky.rgb) * f.sky.w;
+            dull += tame(du, cap0);
+            shine += tame(sh / fe, 6.0 * cap0);
+            // one way on: with the dull part, or with the shine
+            float ps = clamp(lum(fe) / (lum(fe) + lum(s.alb * (1.0 - fe)) + 1e-6), 0.2, s.metal > 0.95 ? 1.0 : 0.8);
+            float h;
+            if (rnd() < ps) {
+                mat3 bs = basis(s.n);
+                float a = s.rough * s.rough;
+                vec3 hv = bs * vndf(v * bs, a, rnd2()), l = reflect(d, hv);
+                float nl = dot(s.n, l);
+                if (nl > 0.0 && dot(s.ng, l) > 0.0) {
+                    float g1 = 2.0 * nv / (nv + sqrt(a * a + (1.0 - a * a) * nv * nv));
+                    vec3 w = fres(s.f0, max(dot(v, hv), 0.0)) * (4.0 * nl * nv * v_ggx(nl, nv, a) / g1) / ps;
+                    shine += tame(w / fe * follow(off(s.p, s.ng), l, s.rough < MIRROR, spread * gone, spread + a * 0.5, 0.0, int(f.lens.w), h), 2.0 * cap);
+                    hs += h;
+                }
+            } else {
+                vec2 r = rnd2();
+                float ph = 2.0 * PI * r.y, q = sqrt(r.x);
+                vec3 l = normalize(basis(s.n) * vec3(q * cos(ph), q * sin(ph), sqrt(max(1.0 - r.x, 0.0))));
+                if (dot(s.ng, l) > 0.0) {
+                    dull += tame((1.0 - fe) / (1.0 - ps) * follow(off(s.p, s.ng), l, false, spread * gone, 0.3, 0.5, int(f.lens.w), h), cap);
+                    hd += h;
+                }
+            }
+        }
+        dull /= float(n); shine /= float(n); hs /= float(n);
+        dull *= thr; shine *= thr;
+        imageStore(u_img[NORM + now], px, vec4(s.n, s.rough));
+        imageStore(u_img[PLACE + now], px, vec4(s.p, dot(s.p - f.eye.xyz, f.fwd.xyz)));
+        imageStore(u_img[ALB], px, vec4(s.alb, 1.0));
+        imageStore(u_img[SALB], px, vec4(fe, 1.0));
+    }
+    // dust in the air: one place along the ray, and what the sun and one lamp give it
+    vec4 air = vec4(0.0, 0.0, 0.0, 1.0);
+    float sig = f.sun_rad.w;
+    if (sig > 0.0) {
+        float len = min(gone, 40.0);
+        g_dim = 4u;
+        vec2 r = rnd2();
+        float t = r.x * len;
+        vec3 p = start + d * t, c = vec3(0.0);
+        if (inside(p)) {
+            float mu = dot(d, f.sun.xyz), g = 0.55;
+            float ph = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+            if (f.sun_rad.r > 0.0) c += f.sun_rad.rgb * ph * clear_to(p, f.sun.xyz, 1000.0);
+            int k = int(r.y * f.haze.w);
+            if (f.haze.w > 0.0) {
+                Light q = b_light.l[k];
+                vec2 e = rnd2() * 2.0 - 1.0;
+                vec3 to = q.at.xyz + q.u.xyz * e.x + q.v.xyz * e.y - p;
+                float d2 = dot(to, to); vec3 l = to / sqrt(d2);
+                float face = -dot(cross(q.u.xyz, q.v.xyz), l) * 4.0;
+                if (face > 0.0) c += (q.at.w > 0.5 ? outside(l, false) * q.rad.rgb : q.rad.rgb) * face / max(d2, 0.25) / (4.0 * PI) * f.haze.w * clear_to(p, l, q.at.w > 0.5 ? 1000.0 : sqrt(d2) - 2e-3);
+            }
+        }
+        air = vec4(tame(c * sig * len * exp(-sig * t), 6.0), exp(-sig * len));
+    }
+    imageStore(u_img[DIFF], px, vec4(dull, hd));
+    imageStore(u_img[SPEC], px, vec4(shine, hs));
+    imageStore(u_img[GLOW], px, vec4(glow, 1.0));
+    imageStore(u_img[AIR], px, air);
+}

@@ -19,11 +19,12 @@ It was built by AI agents, so everything in it can be run from a script and chec
 | ![A town in the rain at night, with puddles and lit windows](docs/film-rain.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
 | ![A charge blows the roof off a farmhouse](docs/film-blast.jpg) | ![Survival as it is played: a zombie has hold of the player before a police station](docs/play-survival.jpg) |
 
-No texture files, no recorded sounds. The last picture is a frame of the game as it is played. The others are stills from a film of
+No texture files, no recorded sounds (but for the [warehouse](#fangray-high-fidelity-path-tracing-in-fang-engine), which is all about textures). The last picture is a frame of the game as it is played. The others are stills from a film of
 [scenes](docs/design/scenes.md) that the engine plays from text files and renders offline, with more detail and blur than in play.
 
 - [The modules](#the-modules): the engine, the world on top of it, and how they are kept apart
 - [Gameplay prototypes](#gameplay-prototypes): six kinds of game on the same engine and the same island
+- [Fangray](#fangray-high-fidelity-path-tracing-in-fang-engine): high fidelity path tracing, with textured models
 - [The game](#the-game), and its [guide](world/GUIDE.md) with every key and switch
 - [Is it Rattle or Rust?](#is-it-rattle-or-rust) and [what is proved](#what-is-proved)
 - [Building and running](#building-and-running)
@@ -39,6 +40,7 @@ what was needed, the part was adapted into the source ([THIRD-PARTY-NOTICES.md](
  the world     worldlib, on worldgen   survival   flightlib
  --------------------------------------------------------------------------
  the engine    rattlib-vk
+               fangray
                rattlib   fangvk   fangsynth   fangecho   fangsound   fangnet
                fang
 ```
@@ -51,6 +53,7 @@ A module uses only what stands below it; the line in the middle is the one betwe
 |---|---|---|
 | [`fang`](fang/src) | The core: vectors and matrices, meshes, skeletons and clips, cameras, a software rasterizer, a bitmap font, the gamepad's mapping, and the frame protocol that makes every run repeatable | nothing |
 | [`fangvk`](fangvk/README.md) | The GPU: a Vulkan 1.0 renderer with hand-written bindings, windows on Windows and Linux, compute shaders, shadows, clouds, water, and the same renderer over WebGPU in a browser | `fang` |
+| [`fangray`](fangray/README.md) | One room as light makes it: textured, physically based models, and light followed on the card's ray cores. Windows, and a card that has them; [`examples/warehouse`](examples/warehouse/README.md) | `fang` `fangvk` |
 | [`fangsynth`](docs/design/audio.md) | Sounds that follow the game, made from short text files ([`sounds/`](sounds)) and mixed in stereo. It touches no device | `fang` |
 | [`fangecho`](fangecho/README.md) | What walls do to a sound, found by rays: echoes, how long a room rings, and the way a sound takes through a doorway or round a corner | `fang` |
 | [`fangsound`](fangsound/src/lib.rs) | The sound device, on Windows and in a browser. On Linux it is silent | nothing |
@@ -132,6 +135,44 @@ They have to run evenly, not only fast, so [`tools/bench.sh`](tools/bench.sh) le
 
 Smaller ones, from bricks to a 3D space shooter, are [further up](#small-programs-on-the-engine); how the modes are told apart in the code is in [docs/design/modes.md](docs/design/modes.md).
 
+## Fangray: High fidelity path tracing in Fang Engine
+
+![A warehouse with sun through its windows and dust in the air: racks with goods, a forklift, crates, a wet floor sign](docs/ray-hall.jpg)
+
+The island is drawn without a single texture, because everything on it comes from code. That is a choice and not a limit. [`fangray`](fangray/README.md) is a second renderer, for
+small places seen from near: textured, physically based materials, and all light followed by rays on the graphics card. The sun comes through the windows, bounces off the floor,
+shines in the shrink film and hangs in the dust. None of it is baked, so the time of day changes at a key.
+
+| | |
+|---|---|
+| ![A red forklift with a pallet in low evening sun, before racks of goods](docs/ray-forklift.jpg) | ![A packing bench with gloves, papers and a cable reel; a ladder and a stack of tyres behind it](docs/ray-bench.jpg) |
+
+The [warehouse](examples/warehouse/README.md) has 15 million triangles, and one can walk about in it: 45 to 65 frames a second on an RTX 5080, drawn at 1738 x 977. These pictures are the
+same program standing still for some seconds, while it adds up frames. It needs Windows and a card with ray cores. `rustc` builds it; it has not been tried with Rattle, and
+nothing in it is proved.
+
+**The models and textures are not in this repository.** The 52 models are NVIDIA's [SimReady assets](https://huggingface.co/datasets/nvidia/simready-assets)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), in the glTF edition by [Horrd](https://horrd.com/nvidia/), with their textures compressed here; the concrete, bricks and steel sheet are from
+[ambientCG](https://ambientcg.com) (CC0). The [warehouse's README](examples/warehouse/README.md) says how to fetch and convert them.
+
+### Graphics and proofs
+
+Rattle can prove our own code. It cannot see into a graphics driver, the card or a shader, so whatever calls a driver rests on written promises about each call, which are trusted
+and not proved. What can be proved is the code before that: that it only ever asks the driver for things that exist and fit.
+
+| How it draws | Where | State |
+|---|---|---|
+| On the processor, no graphics API | `fang` | Memory safety proved |
+| Vulkan | `fangvk`, `fangray` | Not proved. Vulkan checks very little itself: what is freed when, and what waits for what, is left to the program, so there is the most to prove |
+| WebGPU | the browser build | Not proved. The browser checks each call, so a wrong one is an error and not a crash |
+| OpenGL | not used here | [Rattlebox](https://github.com/matteo101man/Rattlebox), an engine in Rattle after Bevy's design, proves the checker that every drawing command passes, and lists the OpenGL and window calls it trusts |
+
+To do:
+
+- [ ] One proved checker, in plain Rattle, that every scene passes before it reaches the card, whether it came from a file or from code: each corner, material, texture and model it names is there
+- [ ] Refuse a texture that claims more smaller copies of itself than its size allows
+- [ ] Later, Vulkan's own rules: nothing is freed while the card uses it, and work waits for what it needs
+
 ## The game
 
 `tools\play.cmd` (on Linux `bash tools/play.sh`) opens `worldvk` with a launcher for its modes:
@@ -195,7 +236,7 @@ What you run depends on the compiler that built it:
 - **Behaviour, by contracts:** the server's crates. For every possible input, what is written to the network or a save is what is read back, no bytes can crash the
   reader, and moving things about in a bag neither loses nor doubles one. [Its README](world/worldserver/README.md) says what each crate promises, and what is not proved.
   `examples/rules/` was the first try: the bookkeeping of a horde mode.
-- **Never proved:** the Vulkan backend, the sound output, the network client, `rattlib-vk`, every program that opens a window with them, and the
+- **Never proved:** the Vulkan backend, `fangray`, the sound output, the network client, `rattlib-vk`, every program that opens a window with them, and the
   development tools that `tools/prove.sh` does not list. It proves a check program only when that is named: `prove.sh survivalcheck`.
 
 **Is Rattle useful for games?** Not for the part a player runs, and not because of the language. It compiled our Rust unchanged, matched `rustc`

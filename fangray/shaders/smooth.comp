@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "ray.glsl"
+// One of five rounds of smoothing (an a-trous filter led by the variance, as in SVGF): b.x the round, a.y which of the pair is read.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy), top = ivec2(f.right.w, f.up.w) - 1;
+    if (any(greaterThan(px, top))) return;
+    int now = pc.a.x, from = pc.a.y, to = 1 - from, gap = 1 << pc.b.x;
+    vec4 d = imageLoad(u_img[F_DIFF + from], px), s = imageLoad(u_img[F_SPEC + from], px);
+    vec4 pl = imageLoad(u_img[PLACE + now], px), n = imageLoad(u_img[NORM + now], px);
+    if (pl.w > 9e4) { imageStore(u_img[F_DIFF + to], px, d); imageStore(u_img[F_SPEC + to], px, s); return; }
+    vec2 var = vec2(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        ivec2 p = clamp(px + ivec2(x, y), ivec2(0), top);
+        float w = (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
+        var += w * vec2(imageLoad(u_img[F_DIFF + from], p).a, imageLoad(u_img[F_SPEC + from], p).a);
+    }
+    vec2 tol = 3.5 * sqrt(var) + 1e-3 + 0.004 * vec2(lum(d.rgb), lum(s.rgb));
+    // a shine may be spread only as wide as the lobe that made it
+    float hs = imageLoad(u_img[SPEC], px).a, a = n.w * n.w;
+    float wide = 0.6 + a * hs / (pl.w + hs) / f.eye.w * 0.5;
+    vec4 sd = vec4(d.rgb, d.a), ss = vec4(s.rgb, s.a);
+    float wd = 1.0, ws = 1.0;
+    float ld = lum(d.rgb), ls = lum(s.rgb);
+    float sharp = mix(256.0, 32.0, clamp(n.w * 1.5, 0.0, 1.0));
+    const float K[3] = float[3](1.0, 2.0 / 3.0, 1.0 / 6.0);
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        if (x == 0 && y == 0) continue;
+        ivec2 p = px + ivec2(x, y) * gap;
+        if (any(lessThan(p, ivec2(0))) || any(greaterThan(p, top))) continue;
+        vec4 q = imageLoad(u_img[PLACE + now], p);
+        if (q.w > 9e4) continue;
+        vec4 m = imageLoad(u_img[NORM + now], p);
+        float k = K[abs(x)] * K[abs(y)];
+        float g = exp(-abs(dot(q.xyz - pl.xyz, n.xyz)) / (0.0025 * pl.w + 1e-4)), c = max(dot(m.xyz, n.xyz), 0.0);
+        vec4 di = imageLoad(u_img[F_DIFF + from], p), si = imageLoad(u_img[F_SPEC + from], p);
+        float w = k * g * pow(c, 64.0) * exp(-abs(lum(di.rgb) - ld) / tol.x);
+        sd += vec4(di.rgb * w, di.a * w * w); wd += w;
+        float r = float(gap) * length(vec2(x, y));
+        w = k * g * pow(c, sharp) * exp(-abs(lum(si.rgb) - ls) / tol.y - 0.5 * r * r / (wide * wide) - 8.0 * abs(m.w - n.w));
+        ss += vec4(si.rgb * w, si.a * w * w); ws += w;
+    }
+    imageStore(u_img[F_DIFF + to], px, vec4(sd.rgb / wd, sd.a / (wd * wd)));
+    imageStore(u_img[F_SPEC + to], px, vec4(ss.rgb / ws, ss.a / (ws * ws)));
+}
