@@ -40,7 +40,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | held: aim; tapped: down the sights ([aiming.md](aiming.md)) |
 | C | sneak on / off | R | reload |
-| E | use: pick up, open, search a body, door; held at a window: out of it; in a round also leans right ([aiming.md](aiming.md), "Leaning") | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door, boards; in a round also leans right ([aiming.md](aiming.md), "Leaning") | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
@@ -459,14 +459,14 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
   to seven, at night at most three beside the pack. In a car larger ones come from ahead. Before a band reaches a house somebody is heard to walk round it. Whom it sends knows where the player is for the way there.
 - **A horde** once a night and after every few bands by day; the one of the night is 0.6 of the size, since the pack comes as well. **A brute** with every third band and at the head of every horde but the first: it cannot be shoved, runs at the player from some way off and is winded after it.
 - **The one that follows** (`survive_stalk.rs`): a single feral that keeps about 14 m off, stands still when it is looked at, slips away, and comes when the player's back has been turned for some ten seconds. Four times seen it stops
-  hiding. Its eyes glow in the dark. It leaves a medkit. It does not count as somebody after the player, or it would keep the bands off.
+  hiding. Its eyes glow in the dark, on its head as it is drawn, and no larger than eyes when it is near; not in a lit room by day. It leaves a medkit. It does not count as somebody after the player, or it would keep the bands off.
 - **Houses** (`survive_haunt.rs`): somebody may be out of sight in one that looks empty, shifts his feet, and comes after a while; some play dead. Two are on duty in every police station.
 - Zombies are faster than the original's (walkers 98 plus or minus 22, ferals 172), more of them are ferals, and the cry of one that notices the player brings those near by.
 
 **What the player can do about it**
 
 - **Doors:** B bars a shut one from the inside in 2 s (9 points more than its 6) and nails it up again three times (4 points each). The screen tells which door is being beaten and how long it holds. The door E and B are about has four white corners round it, and the words say on which side it is; of two in reach the one being beaten comes first, unless one looks straight at the other.
-- **Windows** (`survive_window.rs`): B goes out through one. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Not on the ground floor of a police station.
+- **Windows** (`survive_window.rs`): the jump key goes out through one, and in from the street on the ground floor where nothing stands behind it. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Neither way on the ground floor of a police station. A window wall of one's own is climbed through both ways ([player-building.md](player-building.md)).
 - **Wardrobes** (`survive_hide.rs`): B hides in one. Hunters lose the trail unless they saw it; after 45 s one that stands close smells the player.
 - **V** shoves: the nearest falls, the others reel. It costs stamina.
 - **Fire bottles** (`survive_fire.rs`): a fire of 14 s, and whoever is touched by it burns on for 5 s.
@@ -530,7 +530,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
 - What stands between the camera and the player is seen through; a zombie right before the lens is not drawn; when the camera is squeezed against the player's back the player is not drawn.
-- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and goes out of a window only so. For a window E is held for half a second; let go of sooner, it opens, takes or searches what else is there. A door beside one that is ahead does not
+- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and the jump key goes out of a window only so. A door beside one that is ahead does not
   come first because it is being beaten on, unless one looks that way too. Check: `survivalcheck lens`.
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets

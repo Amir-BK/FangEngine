@@ -2,7 +2,7 @@
 // colony's yard, and one from a town; and what makes one fail: an empty tank, a crate let go too high, a wreck, the dead at the walls.
 // TRACE=1 tells what goes on every ten seconds; DICE=n plays another run, with other jobs.
 
-use fang::host::{KEY_RESTART, KEY_THRUST, KEY_UP};
+use fang::host::{KEY_FIRE, KEY_RESTART, KEY_THRUST, KEY_UP};
 use survival::airlift::{self as rules, Kind};
 use worldlib::airlift::Airlift;
 use worldlib::airpilot::Pilot;
@@ -150,6 +150,25 @@ pub fn run(c: &mut Check) {
     let _ = plays(&mut g, 120.0, &|g| air(g).landed || crashed(g));
     let _ = g.airlift_take(Kind::Deliver);
     keys(&mut g, 2, 0);
+    // let go where nobody fetches it: that is said, once, and the job goes on
+    let _ = plays(&mut g, 90.0, &|g| air(g).weight() > 0.0);
+    let done = air(&g).done;
+    keys(&mut g, 1, KEY_FIRE);
+    let mut told = 0;
+    for _ in 0..90 {
+        keys(&mut g, 1, 0);
+        let new = air(&g).said.starts_with("Too far off");
+        if new {
+            told += 1;
+            if told == 1 {
+                println!("      \"{}\"", air(&g).said);
+            }
+            if let Some(a) = g.airlift.as_mut() {
+                a.said.clear();
+            }
+        }
+    }
+    c.line(told == 1 && air(&g).job.is_some() && air(&g).done == done, "a crate set down too far off does not count, and one is told so once");
     if let Some(l) = g.airlift.as_mut().and_then(|a| a.load.as_mut()) {
         l.at[2] += 12.0;
         l.lies = false;

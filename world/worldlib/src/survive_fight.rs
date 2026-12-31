@@ -107,6 +107,8 @@ pub struct Fight {
     pub warded: u32, // the zombie that blow is for (its id, 0: none): it does not get its bite in before the blow lands
     pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
+    pub near: bool, // beside the open door of a cupboard (survive_leaf.rs)
+    pub close: f32, // and how far what is in the hands is drawn in for that, 0..1
     pub held: Option<InHand>,
     pub slung: Vec<InHand>, // the long guns on the back, as they are drawn (slung.rs)
     pub unseen: bool, // the camera is squeezed against the player's back, who is not drawn then (look.frag): nor is what the hand holds
@@ -144,7 +146,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { near: false, close: 0.0, cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), sent: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, slung: Vec::new(), unseen: false, soft: false, left: [0.0; 3], last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -543,6 +545,7 @@ impl Survival {
             Some(p) => p,
             None => 0.0,
         };
+        self.fight.close = survive_held::drawn_in(self.fight.close, self.fight.near, s.dt as f32);
         let holding = Holding {
             weapon: w,
             aim: Vec3::new(0.0, 0.0, 1.0),
@@ -559,6 +562,7 @@ impl Survival {
             phase: phase,
             time: self.seconds as f32,
             on: self.fitted.on(w),
+            close: self.fight.close,
         };
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);

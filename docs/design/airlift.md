@@ -47,6 +47,7 @@ Each colony has supplies that run down. One that has none left is lost, and a de
 
 R lets the line out and takes it in (20 m). A pendulum under the helicopter: it swings when one flies hard, and a crate on it drags. The hook takes a crate that it comes near slowly; Space lets go of it.
 Dropped from more than a few metres a crate breaks. A crate with more than a few of the dead round it is held and cannot be taken.
+It has arrived when it lies inside the walls, or within 45 m of the pad. One that is let go farther off is said to be, with how far it is, and can be hooked again.
 
 ## Drawing them away
 
@@ -80,6 +81,7 @@ The mode and the swarm know of each other only this: `Swarm::new(seed, homes, wa
 - The helicopter feels 55 % of the crate's pull. With all of it there was hardly any lift left to fly with.
 - With the line out the camera looks down on the hook, but only while one is slow: on the way one has to see where one is going.
 - A siege is over once they have been at the wall and are not any more. At first a run counted as won before they had come. Those behind the wall have to go round it, which takes a siren or two (two to five minutes).
+- The marks' names keep off the panels, the instruments and each other (`taken` in `airliftdraw.rs`): the job's own mark moves to the edge of what is in its way, another colony's name goes below its mark or is left out.
 - One run says little: the check plays another with `DICE=n`, and it was runs 1 to 5 that found a colony nobody could reach, a helicopter left standing in the wild for good, and sieges that did not end.
 - Trying it: `FANG_CMD="airlift auto"` with `FANG_SURVIVAL=1` (without it there is no island, and so no colonies); `airlift deliver`, `fetch` or `relieve` begins with such a job. The check: `PARTS=airlift bash tools/wsl.sh
   tools/check-survival.sh`.

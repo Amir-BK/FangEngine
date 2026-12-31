@@ -622,19 +622,20 @@ impl Character {
         None
     }
 
-    pub fn begin_window_vault(&mut self, from: [f64; 3], to: [f64; 3]) {
+    // `sill`: where the hand goes, if that is known.
+    pub fn begin_window_vault(&mut self, from: [f64; 3], to: [f64; 3], sill: Option<[f64; 3]>) {
         let dx = to[0] - from[0];
         let dy = to[1] - from[1];
         let d = (dx * dx + dy * dy).sqrt().max(1.0);
         let (ux, uy) = (dx / d, dy / d);
         let edge_u = [-uy, ux];
-        let hand_at = [from[0] + dx * 0.34, from[1] + dy * 0.34, from[2] + 24.0];
+        let hand_at = sill.unwrap_or([from[0] + dx * 0.34, from[1] + dy * 0.34, from[2] + 24.0]);
         let yaw = atan2(-dx as f32, -dy as f32);
         self.vault.active = Some(VaultTarget {
             kind: VaultKind::Window,
             from: from,
             to: to,
-            obs_top: from[2] + 24.0,
+            obs_top: hand_at[2],
             hand_at: hand_at,
             edge_u: edge_u,
             yaw: yaw,

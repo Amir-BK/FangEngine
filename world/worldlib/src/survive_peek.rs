@@ -37,7 +37,7 @@ impl Survival {
 
     // Would E do something here?
     fn offered(&self) -> bool {
-        self.use_prompt().is_some() || self.leap_at.is_some() || self.blaze.douse.is_some() || self.loot.search.is_some()
+        self.use_prompt().is_some() || self.blaze.douse.is_some() || self.loot.search.is_some()
     }
 
     // First in a step: which of the two keys lean, and the input without them.

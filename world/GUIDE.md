@@ -465,7 +465,7 @@ menu (Settings, Game) or `FANG_BALLISTICS=0|1` turns them on or off in either mo
 **A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
 Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
 
-**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). On foot, **Space** jumps, vaults low fences and obstacles, or leaps out of an open window (holding **E** at a window also leaps). Lying one is hard to see and to hear, a gun wanders
+**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). On foot, **Space** jumps, vaults low fences and obstacles, or leaps out of an open window; it also climbs in from outside, on the ground floor, as long as there are no boards on the window and no furniture right behind it. Lying one is hard to see and to hear, a gun wanders
 a quarter as much, and one crawls, slowly. There is no lying down against a wall, on a steep slope or in deep water; a click with anything that is no gun, a blow,
 a ladder or a car gets one up. (`FANG_ARMS=0` takes all this back: then a gun wanders only with ballistics and only down the sights, and **Z** sets the sights'
 distance.)
@@ -547,7 +547,7 @@ walking and steering a car are on or off, as with keys.
 | Control | On foot (survival) | Bag open | Bicycle | Car | Plane, helicopter | Menu |
 |---|---|---|---|---|---|---|
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
-| Right stick | look | | look | look | press: view | |
+| Right stick | look; press it to jump, vault or climb through a window | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
 | RB / LB | next / previous weapon; aiming in a battle royale: lean right / left | drop / turn | RB: bell | | rudder right / left | other column / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |

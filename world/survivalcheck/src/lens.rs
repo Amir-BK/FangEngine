@@ -179,7 +179,7 @@ fn struck_door(c: &mut Check) {
 }
 
 // B and E are about what one looks at. The figure keeps its face to a door while the camera turns away from it: then B neither bars that door
-// nor E takes its bars off, and E, held, goes out of a window only when it is the window one looks at.
+// nor E takes its bars off, and the jump key goes out of a window only when it is the window one looks at.
 fn looked_at(c: &mut Check) {
     let mut g = new_game();
     for _n in 0..240 {

@@ -175,7 +175,7 @@ fn keys(c: &mut Check) {
     for what in [item::PISTOL, item::AK, item::MEDKIT] {
         b.add(what, 1);
     }
-    c.line(b.hot[..2] == [Some(item::PISTOL), None], "in survival only the first weapon does");
+    c.line(b.hot[..3] == [Some(item::PISTOL), Some(item::AK), None], "in survival each weapon does too, a medkit not");
 }
 
 fn out(g: &Game) -> f64 {

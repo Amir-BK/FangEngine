@@ -1134,7 +1134,7 @@ impl Survival {
                 }
             }
         }
-        let free = able && !self.ui_open() && !self.building.on && self.leap_at.is_none() && self.blaze.any();
+        let free = able && !self.ui_open() && !self.building.on && self.blaze.any();
         self.blaze.douse = if free && self.water_held().is_some() && self.use_prompt().is_none() { self.to_douse(world) } else { None };
     }
 

@@ -42,6 +42,19 @@ pub struct Holding {
     pub phase: f32,   // stride cycle 0..1
     pub time: f32,    // elapsed seconds for subtle breathing
     pub on: [Option<ItemId>; SLOTS], // what is fitted to the gun
+    pub close: f32, // 0..1, no room ahead (`drawn_in`): held upright by the shoulder
+}
+
+// Beside the open door of a cupboard (`near`) what is in the hands is drawn in, and let out again after it: Holding::close from that of the
+// step before.
+pub fn drawn_in(close: f32, near: bool, dt: f32) -> f32 {
+    if near { (close + dt / DRAW).min(1.0) } else { (close - dt / DRAW).max(0.0) }
+}
+
+const DRAW: f32 = 0.35; // seconds
+
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[derive(Clone, Copy)]
@@ -522,6 +535,13 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let up = across(y, forward);
         let out = if h.weapon == weapon::SAWN_OFF { 0.16 } else { 0.14 }; // (its two hands are close together, and the left forearm by the belly)
         let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, out + 0.04 * h.crouch);
+        if h.close > 0.0 {
+            // drawn in: before the shoulder, the muzzle up
+            let k = smooth(h.close);
+            let forward = lerp_vec(forward, flat.at(-0.10, 0.97, 0.20).normalized(), k).normalized();
+            let grip = lerp_vec(grip, flat.at(0.12 + sx, -0.04 + sy, 0.26), k);
+            return two_hands(flat, grip, forward, across(y, forward), fx, fy, round, -0.22 + 0.04 * k, 0.0);
+        }
         return two_hands(flat, grip, forward, up, fx, fy, round, -0.22, 0.0);
     }
     // A short gun that is not aimed.
@@ -580,7 +600,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         arms.key = Some(if striking(&h) {
             strikes::blow(h.weapon, h.swings, since, h.met)
         } else {
-            rig::swayed(&strikes::ready(h.weapon, h.sprint), h.time, h.phase, (h.speed / 185.0).max(0.0).min(1.3))
+            rig::swayed(&strikes::ready(h.weapon, h.sprint).towards(&strikes::close(h.weapon), smooth(h.close)), h.time, h.phase, (h.speed / 185.0).max(0.0).min(1.3))
         });
     }
     Stance { arms: arms, follow: false, forward: f.front, up: Vec3::new(0.0, 1.0, 0.0) }

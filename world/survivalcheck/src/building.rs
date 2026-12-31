@@ -237,7 +237,7 @@ fn walking(c: &mut Check, g: &mut Game, x: f64, y: f64) {
     let ground = g.world.footing(g.ch.x + 30.0, g.ch.y);
     let from = [g.ch.x, g.ch.y, ground + 150.0];
     let to = [g.ch.x + 30.0, g.ch.y, ground];
-    survival_mut(g).leap = Some(Leap { from: from, to: to, t: 0.0 });
+    survival_mut(g).leap = Some(Leap { from: from, to: to, t: 0.0, sill: None, glass: true, into: false });
     let mut hurt = 0;
     for _n in 0..120 {
         calm(g, 0, 0, 0.0, 1);

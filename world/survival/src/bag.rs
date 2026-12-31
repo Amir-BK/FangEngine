@@ -372,7 +372,7 @@ impl Bag {
     }
 
     // Puts up to `n` of an item in; answers how many went in. A garment is put on where its place is free. The first weapon, when the
-    // hands are empty, is taken into them; the first weapon, food, drink and bandage are given a free key.
+    // hands are empty, is taken into them; every weapon, and the first food, drink and bandage, are given a free key.
     pub fn add(&mut self, what: ItemId, n: u16) -> u16 {
         let mut got = 0;
         if is_clothing(what) {
@@ -796,14 +796,18 @@ impl Bag {
         self.hot[key] = Some(what);
     }
 
-    // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next. In a round so does
-    // every kind of weapon, and the medkit: a key that names something one has is never taken from it.
+    // Every weapon, and the first food, drink and bandage, bind themselves to free keys; the key of one that is used up goes to the next. In a round
+    // so do every kind of bandage, and the medkit. A weapon leaves enough keys for the first of each other kind that has none yet, and a key that
+    // names something one has is never taken from it.
     pub fn bind_first(&mut self, what: ItemId) {
         let g = group(what);
         if g == 0 || (g == MEDKITS && !self.round) {
             return;
         }
-        let every = self.round && (g == 1 || g >= 4); // (each kind has a key of its own, not the first of them alone)
+        let every = g == 1 || (self.round && g >= 4); // (each kind has a key of its own, not the first of them alone)
+        let groups = if self.round { MEDKITS + 1 } else { MEDKITS };
+        let kept = if g == 1 { (2..groups).filter(|n| !self.hot.iter().flatten().any(|h| group(*h) == *n)).count() } else { 0 };
+        let spare = self.hot.iter().filter(|h| h.is_none()).count() > kept;
         let mut stale = None;
         let mut free = None;
         for k in 0..KEYS {
@@ -814,9 +818,7 @@ impl Bag {
                     }
                     if group(h) == g {
                         if self.count(h) == 0 {
-                            if stale.is_none() || !every {
-                                stale = Some(k);
-                            }
+                            stale = stale.or(Some(k));
                         } else if !every {
                             return;
                         }
@@ -831,7 +833,7 @@ impl Bag {
         }
         if let Some(k) = stale {
             self.hot[k] = Some(what);
-        } else if let Some(k) = free {
+        } else if let (Some(k), true) = (free, spare) {
             self.hot[k] = Some(what);
         }
     }

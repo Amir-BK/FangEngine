@@ -2043,7 +2043,7 @@ impl Boom {
         }
         let mut reach = self.t;
         if world.houses {
-            let goal = world.house_door([px, py, pa], [cx, cy, ca]) as f32;
+            let goal = world.house_door([px, py, pa], [cx, cy, ca]).min(world.leaf_way([px, py, pa], [cx, cy, ca])) as f32;
             if snap {
                 self.door = goal;
             } else {

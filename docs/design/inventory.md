@@ -15,7 +15,7 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
 - **Worn:** head, top, vest, legs, back. **Carried:** hands, two long guns on the shoulders, a sidearm, a blade or bat (since 26 December; "Places for weapons" below). One thing in each.
 - **Pockets:** a garment has a grid of its own or none. Things take cells, and can be turned. What has no room stays where it lies.
 - **Hands** are a real place: what is in them is the weapon. A pack can be carried in them with all that is in it.
-- **Keys 1 to 9** name a kind of thing, not a pocket: 3 is "bandages", wherever they are. A thing dragged onto a key binds it; the first weapon, food, drink and bandage bind themselves to free keys. A weapon's key takes it in hand and puts
+- **Keys 1 to 9** name a kind of thing, not a pocket: 3 is "bandages", wherever they are. A thing dragged onto a key binds it; every weapon, and the first food, drink and bandage, bind themselves to free keys (weapons leave a key each for the first food, drink and bandage). A weapon's key takes it in hand and puts
   what was there back where it came from; without room for that, nothing happens and the screen says so.
 - **In a round** (`Bag::round`, the battle royales, Onslaught and Airlift; since 30 December 2026, after the owner had played: "you can wear multiple backpacks") there is one backpack at a time, on the back or in the hands. A larger one that is picked up changes with it
   (`Bag::change_pack`): what was in the old one goes to the same cells of the new, else wherever there is room, and what finds none stays in the old one on the ground. One as large or smaller stays where it lies, unless it is put on by a drag or a double click. And

@@ -85,6 +85,10 @@ the shelf's edge, the sofa, the floor beside the bed. Each is picked up by itsel
 **Then, furniture that opens.** Wardrobe, fridge, kitchen cupboard, sink cabinet, shoe cabinet, dresser, bedside table and TV stand are hollow and have doors or drawers that swing or slide (0.3 s, as doors.rs does it: the leaves drawn
 each frame, the state in a book by house and `piece_key` that outlives the chunk). What is inside stands on the shelves and is seen and taken only when it is open. Tables, desks, shelves, sofas, baths and toilets do not open.
 
+- **Beside an open door** (2026-12-30): who stands where the tall door of a wardrobe, a locker or a fridge comes to stand is moved clear of it (17 units, at 70 a second, not where a wall or a thing is in the way; not in
+  a shared world, where the server says where one stands), and the camera comes in before the leaf as before a house's door. What is in the hands is drawn in there, over 0.35 s: what one strikes with upright by the shoulder, a long gun
+  muzzle up. Aiming, loading and blows are as ever. Before, the arm and the hatchet came through the door. Drawers and low doors are left alone: one leans over them. `leaf.rs`, `survive_leaf.rs`, `survive_held.rs` (`drawn_in`);
+  the checks `survivalcheck leaves` and `posecheck` (`tools/pose-sheet.sh WEAPON in` shows it).
 - **Shares:** about two things in three lie in the open; the rest, and those that belong there (food in the fridge, clothes in the wardrobe), stand behind a door. Most cupboards are empty, and one sees that at a glance.
 - **Cost of looting:** opening makes the noise a search made (220 units, half when sneaking), once.
 - **The dead** are still searched, as now: a pocket is not a place where things are seen.

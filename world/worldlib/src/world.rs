@@ -28,6 +28,7 @@ use crate::grove::Grove;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk, PlanSlot, STEP_UP};
+use crate::leaf::Leaf;
 use crate::manyeyes::Places;
 use crate::obstacle::{Obstacle, KIND_TRUNK, RIDGE_NONE};
 use crate::sites;
@@ -210,6 +211,7 @@ pub struct World {
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
     pub logs: Logs, // the trees that have been felled (logs.rs); each stays as long as its tree is gone from the edits
+    pub leaves: Vec<Leaf>, // the tall cupboard doors that stand open round the player (survive_leaf.rs), for the camera
     pub ruins: Ruins, // and the houses that have come down (ruins.rs), as long as theirs is
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
@@ -251,7 +253,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, large: true, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), flat: Vec::new(), sides: Vec::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), defer_edits: 0, edits_dirty: false, edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, large: true, sea: false, built_detail: 0, built_far: 0, epoch: 0, deep: None, houses: false, rooms_from: INNER_R, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), logs: Logs::none(), leaves: Vec::new(), ruins: Ruins::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), flat: Vec::new(), sides: Vec::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), defer_edits: 0, edits_dirty: false, edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;

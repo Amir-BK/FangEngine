@@ -135,6 +135,38 @@ fn low(c: &Colony) -> bool {
     c.stores < 0.25 || c.siege
 }
 
+// Where on the screen something of its own stands, x0, y0, x1, y1: the marks' words keep out of it (`draw` and dash.rs place these).
+fn taken(gpu: &Gpu, a: &Airlift, u: f32) -> Vec<[i32; 4]> {
+    let (w, h) = (gpu.width(), gpu.height());
+    let text = size(14.0 * u);
+    let px = |v: f32| (v * u) as i32;
+    let (edge, step) = ((EDGE * u) as i32, 13 * text);
+    let wide = a.colonies.iter().map(|c| gpu.hud_words_width(text, &c.name)).max().unwrap_or(0);
+    let words = a.job.as_ref().map_or(0, |j| gpu.hud_words_width(text, &told(a, j))).max(gpu.hud_words_width(text, "2 spare helicopters"));
+    let rows = a.colonies.iter().filter(|c| !c.home).count() as i32;
+    let mut all = vec![
+        [w - edge - px(64.0) - 5 * text - wide - gpu.hud_words_width(text, ", walls"), 0, w, px(16.0) + rows * step],
+        [0, 0, edge + words, px(16.0) + 4 * step],
+        [w / 2 - px(125.0), 0, w / 2 + px(125.0), px(21.0) + 10 * text],
+        // the instruments: three to the left, three to the right, and the lamps over the levers; the keys below
+        [0, h - px(195.0), px(460.0), h],
+        [w - px(500.0), h - px(195.0), w, h],
+        [w - px(108.0), h - px(242.0), w, h],
+        [0, h - px(22.0), w, h],
+    ];
+    if a.said_for > 0.0 {
+        all.push([w / 5, (0.23 * h as f32) as i32, w - w / 5, (0.24 * h as f32) as i32 + px(26.0)]);
+    }
+    if a.here.is_some() && a.job.is_none() {
+        all.push([w / 4, (0.28 * h as f32) as i32, w - w / 4, (0.29 * h as f32) as i32 + 17 * text * (a.offers.len() as i32 + 1) + 20 * text]);
+    }
+    all
+}
+
+fn over_any(all: &Vec<[i32; 4]>, r: [i32; 4]) -> Option<usize> {
+    all.iter().position(|t| t[0] < r[2] && r[0] < t[2] && t[1] < r[3] && r[1] < t[3])
+}
+
 // The marks over the colonies and over what the job is about; before all other words.
 pub fn marks(gpu: &mut Gpu, game: &Game, camera: &Camera) {
     let (a, f) = match (game.airlift.as_ref(), game.flight.as_ref()) {
@@ -169,28 +201,8 @@ pub fn marks(gpu: &mut Gpu, game: &Game, camera: &Camera) {
         _ => a.colonies.len(),
     };
     let half = ((3.0 * u) as i32).max(2);
-    // the nearest first: a name that would lie over another is left out, and on the way with a job only those one passes are there
-    let mut list: Vec<(f64, usize)> = (0..a.colonies.len()).map(|i| (see(&a.pads[i], 0.0).3, i)).collect();
-    list.sort_by(|p, q| p.0.total_cmp(&q.0));
-    let mut named: Vec<(i32, i32, i32)> = Vec::new();
-    for (far, i) in list {
-        let c = &a.colonies[i];
-        if i == of || c.lost || a.here == Some(i) || (goal.is_some() && far > 1500.0) {
-            continue;
-        }
-        let (x, y, seen, _far) = see(&a.pads[i], 8.0 * GU);
-        if seen {
-            let (x, y) = (x as i32, y as i32);
-            gpu.hud_panel(x - half - 1, y - half - 1, 2 * half + 2, 2 * half + 2, PLATE, 0.6);
-            gpu.hud_panel(x - half, y - half, 2 * half, 2 * half, if low(c) { RED } else { WHITE }, 0.9);
-            let words = format!("{}  {}", c.name, metres(far));
-            let wide = gpu.hud_words_width(text, &words) / 2 + 4 * text;
-            if !named.iter().any(|n| (n.0 - x).abs() < n.2 + wide && (n.1 - y).abs() < 10 * text) {
-                middle(gpu, x, y - half - 10 * text, text, SOFT, &words);
-                named.push((x, y, wide));
-            }
-        }
-    }
+    let mut full = taken(gpu, a, u);
+    // what the job is about comes first, and its words are always there
     if let Some((p, what)) = goal {
         let (x, y, seen, far) = see(&p, if what == Goal::Crate { 2.4 * GU } else { 8.0 * GU });
         let name = match what {
@@ -199,19 +211,61 @@ pub fn marks(gpu: &mut Gpu, game: &Game, camera: &Camera) {
             Goal::Siege(i) => a.colonies[i].name.clone(),
         };
         let words = format!("{}  {}", name, metres(far));
+        let wide = gpu.hud_words_width(text, &words) / 2 + 2 * text;
         if seen {
-            crate::map::pin(gpu, x, y, 17.0 * u);
-            middle(gpu, x as i32, (y - 23.0 * u) as i32 - 9 * text, text, WHITE, &words);
+            // the pin and its words as one: where a panel or an instrument is in the way, at that one's edge
+            let high = (23.0 * u) as i32 + 10 * text;
+            let (x, mut y) = ((x as i32).max(wide).min(gpu.width() - wide), y as i32);
+            for _try in 0..4 {
+                match over_any(&full, [x - wide, y - high, x + wide, y]) {
+                    Some(k) => y = if full[k][3] < gpu.height() / 2 { full[k][3] + high } else { full[k][1] },
+                    None => break,
+                }
+            }
+            crate::map::pin(gpu, x as f32, y as f32, 17.0 * u);
+            middle(gpu, x, y - (23.0 * u) as i32 - 9 * text, text, WHITE, &words);
+            full.push([x - wide, y - high, x + wide, y]);
         } else {
             // at the edge, on the side one has to turn to
             let on_right = x > 0.5 * w;
-            let (x, y) = (if on_right { 0.96 * w } else { 0.04 * w }, y.max(0.3 * h).min(0.7 * h));
+            let (x, y) = (if on_right { 0.96 * w } else { 0.04 * w }, y.max(0.3 * h).min(0.6 * h));
             let (t, d) = (9.0 * u, if on_right { 1.0 } else { -1.0 });
             let c = [WHITE.r, WHITE.g, WHITE.b, 255];
             gpu.hud_triangle([[x + d * t, y], [x, y - t], [x, y + t]], [c, c, c]);
             gpu.hud_triangle([[x + d * t, y], [x, y + t], [x, y - t]], [c, c, c]);
             let at = (y + 1.5 * t) as i32;
             if on_right { ends(gpu, (x + t) as i32, at, text, WHITE, &words) } else { gpu.hud_words((x - t) as i32, at, text, WHITE, 1.0, &words) }
+            let from = if on_right { (x + t) as i32 - 2 * wide } else { (x - t) as i32 };
+            full.push([from, (y - t) as i32, from + 2 * wide, at + 10 * text]);
+        }
+    }
+    // the nearest first: a name that would lie over another or over a panel is left out, and on the way with a job only those one passes are there
+    let mut list: Vec<(f64, usize)> = (0..a.colonies.len()).map(|i| (see(&a.pads[i], 0.0).3, i)).collect();
+    list.sort_by(|p, q| p.0.total_cmp(&q.0));
+    for (far, i) in list {
+        let c = &a.colonies[i];
+        if i == of || c.lost || a.here == Some(i) || (goal.is_some() && far > 1500.0) {
+            continue;
+        }
+        let (x, y, seen, _far) = see(&a.pads[i], 8.0 * GU);
+        if seen {
+            let (x, y) = (x as i32, y as i32);
+            if over_any(&full, [x - half, y - half, x + half, y + half]).is_some() {
+                continue;
+            }
+            gpu.hud_panel(x - half - 1, y - half - 1, 2 * half + 2, 2 * half + 2, PLATE, 0.6);
+            gpu.hud_panel(x - half, y - half, 2 * half, 2 * half, if low(c) { RED } else { WHITE }, 0.9);
+            let words = format!("{}  {}", c.name, metres(far));
+            let wide = gpu.hud_words_width(text, &words) / 2 + 2 * text;
+            // over its mark, or else under it
+            for top in [y - half - 10 * text, y + half + 2 * text] {
+                let r = [x - wide, top, x + wide, top + 10 * text];
+                if r[0] >= 0 && r[2] <= gpu.width() && over_any(&full, r).is_none() {
+                    middle(gpu, x, top, text, SOFT, &words);
+                    full.push(r);
+                    break;
+                }
+            }
         }
     }
     let _ = pz;

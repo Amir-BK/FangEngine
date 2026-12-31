@@ -23,6 +23,8 @@ use crate::shapes::{pt, quad_pts};
 const HALF: f64 = SIDE * 0.5;
 const SPAN: f64 = 29.0; // the farthest a block reaches from its middle
 const TALL: f64 = 58.0; // a walker's head: what starts lower than this above the feet is in its way
+const DUCKS: f64 = 5.0; // what lies over one, a ceiling or a roof, only when it is this much lower: who jumps under one touches it, and it
+                        // would push them out through the nearest wall
 const BIN: f64 = 160.0; // blocks are found by the squares of this side they are in
 const BINS: usize = 256;
 const SEAM: f64 = 0.01; // so that no line slips through between two that touch
@@ -258,7 +260,7 @@ impl Built {
         (0..s.count).any(|k| {
             let c = self.solid(&s.list[k]);
             let (gu, gv) = (u - u.max(c.a0).min(c.a1), v - v.max(c.f0).min(c.f1));
-            Blocks::bars(&c, z) && gu * gu + gv * gv < r * r
+            Blocks::bars(self, &c, z) && gu * gu + gv * gv < r * r
         })
     }
 
@@ -570,8 +572,9 @@ impl Blocks {
     }
 
     // The same of a part of a piece of a house.
-    fn bars(c: &Block, z: f64) -> bool {
-        c.z0 < z + TALL && c.z1 > z + STEP_UP
+    fn bars(b: &Built, c: &Block, z: f64) -> bool {
+        let head = if framing::covers(framing::kind_of(b.kind)) { TALL - DUCKS } else { TALL };
+        c.z0 < z + head && c.z1 > z + STEP_UP
     }
 
     // Where a walker of radius r with its feet at z that goes straight from p to q first comes against a piece of a house, as a fraction of
@@ -592,7 +595,7 @@ impl Blocks {
             let s = b.solids(true);
             for k in 0..s.count {
                 let mut c = b.solid(&s.list[k]);
-                if !Blocks::bars(&c, z) {
+                if !Blocks::bars(b, &c, z) {
                     continue;
                 }
                 c.z0 = -1.0;
@@ -633,7 +636,7 @@ impl Blocks {
                 let s = b.solids(true);
                 for k in 0..s.count {
                     let c = b.solid(&s.list[k]);
-                    if Blocks::bars(&c, z) && push_rect(&mut u, &mut v, r, &c) {
+                    if Blocks::bars(b, &c, z) && push_rect(&mut u, &mut v, r, &c) {
                         let p = b.world(u, v);
                         *x = p.0;
                         *y = p.1;
@@ -668,7 +671,7 @@ impl Blocks {
                 let s = b.solids(true);
                 for k in 0..s.count {
                     let c = b.solid(&s.list[k]);
-                    if !Blocks::bars(&c, z) {
+                    if !Blocks::bars(b, &c, z) {
                         continue;
                     }
                     let q = b.world(u.max(c.a0).min(c.a1), v.max(c.f0).min(c.f1));

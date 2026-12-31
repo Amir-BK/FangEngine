@@ -30,6 +30,9 @@ pub fn pace(w: u8) -> f32 {
 
 const BAT_RUN: [f32; NUMBERS] = [0.0, 0.1, -0.26, 0.25, 0.62, 0.7, 0.1, 0.0, 0.0, 1.0, 0.0, -0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
+const BAT_CLOSE: [f32; NUMBERS] = [0.0, 0.14, -0.22, 0.28, 0.12, 0.98, 0.0, 0.0, 0.0, 1.0, 0.0, -0.06, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+const ONE_CLOSE: [f32; NUMBERS] = [0.0, 0.2, -0.33, 0.2, 0.05, 0.99, 0.05, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+
 const BAT: [[f32; NUMBERS]; 10] = [
     [-0.135, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
     [-0.075, 0.235, -0.035, 0.19, 0.6, 0.62, -0.5, 0.0, 1.0, 0.0, -0.33, -0.62, -0.02, 0.06, 0.09, 0.06, -0.085, -0.02],
@@ -102,6 +105,11 @@ pub fn ready(w: u8, sprint: bool) -> Key {
     }
     let k = keys(w, 0);
     Key::from(&k[k.len() - 1])
+}
+
+// And where there is no room ahead: upright by the right shoulder.
+pub fn close(w: u8) -> Key {
+    Key::from(if two_handed(w) { &BAT_CLOSE } else { &ONE_CLOSE })
 }
 
 // The keys of the blow number `n`: the knife stabs and cuts by turns.

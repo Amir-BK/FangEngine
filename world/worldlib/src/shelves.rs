@@ -143,7 +143,7 @@ pub struct Opening {
 }
 
 impl Opening {
-    fn size(&self) -> (f64, f64) {
+    pub(crate) fn size(&self) -> (f64, f64) {
         let p = &self.piece;
         if p.turn % 2 == 0 {
             (p.hx * 2.0, p.hy * 2.0)

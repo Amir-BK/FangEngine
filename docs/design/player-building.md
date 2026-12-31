@@ -294,7 +294,7 @@ Rules, costs and shapes: `survival/src/framing.rs`. Planning, building, doors: `
 **Not there**
 
 - Roofs, stairs, upper floors and being indoors: they came with F4, below.
-- Nobody climbs through a built window, neither the player nor zombies.
+- Zombies do not climb through a built window. The player does since 2026-12-30, below.
 - Bots do not use built doors.
 - Grass grows through a low floor.
 - Shared worlds (F5).
@@ -413,3 +413,14 @@ An upper floor falls at once when the last wall that holds it is gone. Whoever i
 - **To whom:** only to who is in that house, on its floor or under its roof.
 - **Not of the player's own blows and shots, nor when he takes a wall down by hand:** who breaks his own walls has to know what rests on them. Nor of blasts, cars and falling trees, which leave no time.
 - In arcade and in hardcore alike. It changes nothing but what the screen says.
+
+### As built: windows of one's own (2026-12-30)
+
+One can climb through the window of a house one has built, out and in (Yoav, 2026-12-30). `own_window` in `worldlib/src/survive_window.rs`, the check: `survivalcheck sills`.
+
+- **The jump key** (Space) at a window wall that has no boards and no plate, from either side. E never climbs, at any window, also in town houses, where it did when held: E nails the boards up, and one key for both is easy to mix up (Yoav, 2026-12-30). On a gamepad the right stick, pressed, is the jump key. The screen says "Space climb out of the window" or "Space climb in at the window". It takes a second, and is quiet: there is no glass.
+- **Boards shut it,** from the first one on.
+- **From above:** more than 2 m down costs health, as out of a town house, never the last of it. From the ground one gets in on the ground floor only.
+- **Town houses the same,** in as well as out (Yoav, 2026-12-30; `window_in`, by the rules the dead go by in `survive_sill.rs`): the ground floor only, not a police station's, not with boards on it, and not where furniture stands right behind the window, which is so at about one in three. The glass is heard 19 m off, and by the player: with the jump key that sound used to be lost.
+- **Not in it:** zombies do not climb in at built windows.
+- **Walls hold against a jump.** Who jumped under a roof or floor of their own came out through any wall of the house: at the top of the jump the head was over the wall's upper edge, and that counted as over the wall. Where something lies overhead the wall now stands up to it.

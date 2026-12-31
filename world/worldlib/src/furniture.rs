@@ -211,6 +211,21 @@ pub fn fronts(kind: u8, w: f64, h: f64, out: &mut Vec<Front>) {
     }
 }
 
+// How far the doors of a piece with so many fronts are turned, `e` of the way open. (Where pairs stand side by side a door stops short of
+// square, or it would stand in its neighbour's.)
+fn door_turn(count: usize, e: f64) -> f32 {
+    (e * if count > 2 { 1.35 } else { 1.75 }) as f32
+}
+
+// The hinge and the edge of the door `f` of a piece of depth d with so many fronts, `e` of the way open: u, v and u, v.
+pub(crate) fn leaf_line(kind: u8, d: f64, f: &Front, count: usize, e: f64) -> [f64; 4] {
+    let turn = door_turn(count, e);
+    let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
+    let v = d * 0.5 - if kind == FRIDGE { 1.5 } else { 1.4 };
+    let len = f.u1 - f.u0;
+    [hinge, v, hinge + side * len * cos(turn) as f64, v + len * sin(turn) as f64]
+}
+
 // How far a drawer of a piece of depth d comes out.
 pub fn draw_out(d: f64) -> f64 {
     (d * 0.65).min(10.0)
@@ -757,8 +772,7 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
         }
         // a door: `along` it from the hinge, `out` from its back face
         let slack = if ajar && n == 1 { 1.0 - e } else { 0.0 };
-        // (where pairs stand side by side a door stops short of square, or it would stand in its neighbour's)
-        let turn = (e * if list.len() > 2 { 1.35 } else { 1.75 }) as f32;
+        let turn = door_turn(list.len(), e);
         let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
         let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
         let hinge_v = face_v - 0.5;

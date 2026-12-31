@@ -224,7 +224,7 @@ pub fn run(c: &mut Check) {
     at_window(c);
 }
 
-// At a window, where E held is the way out (survive_window.rs): with a filled blueprint in reach it assembles that, and nobody leaves.
+// At a window (survive_window.rs) E held assembles a filled blueprint in reach, and nobody leaves by it.
 fn at_window(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).director.on = false;

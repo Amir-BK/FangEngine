@@ -4,13 +4,14 @@
 // windows. Its eyes shine in the dark (worldvk daylight.rs). It is moved through the goals of an ordinary zombie that looks for
 // something; it neither sees nor hears by itself (Zombie.rest). Ours, not ZombieGame's.
 
-use fang::math::{atan2, cos, sin};
+use fang::math::{atan2, cos, sin, Mat4};
 use fang::rng::Rng;
 use survival::foe;
 use survival::item;
 use survival::bag::Stack;
 use survival::senses::Mind;
 
+use crate::onslaught::Onslaught;
 use crate::survive::{EventKind, Step, Survival};
 use crate::world::World;
 
@@ -252,5 +253,30 @@ impl Survival {
         }
         let along = (v[0] * s.aim.look[0] + v[1] * s.aim.look[1] + v[2] * s.aim.look[2]) / len;
         along > SEEN_COS && world.sight_blocked(e, head, &mut self.scratch).is_none()
+    }
+}
+
+// The head of the one that follows as it is drawn: what of it moves is in game units, about the place its figure stands on. None where
+// there is none, it lies, or the plain look is on.
+pub struct Face {
+    pub at: [f64; 3],
+    pub head: Mat4,
+}
+
+const HEAD_BONE: usize = 5;
+
+impl Survival {
+    pub fn stalker_face(&self, crowd: &Onslaught) -> Option<Face> {
+        let z = self.foes.list.iter().find(|z| z.id == self.stalk.who && z.alive() && z.knock <= 0.0)?;
+        if self.stalk.who == 0 || !crowd.rich() || self.foes.doll_index(z.id).is_some() {
+            return None;
+        }
+        let f = self.foes.figure(z);
+        let mut bones: Vec<Mat4> = Vec::new();
+        self.foes.bones_of(crowd, &f, &mut bones);
+        if bones.len() <= HEAD_BONE {
+            return None;
+        }
+        Some(Face { at: [f.x, f.y, f.z], head: bones[HEAD_BONE] })
     }
 }

@@ -268,15 +268,17 @@ void main() {
     }
 #endif
 #if defined(LK_TIME) && !defined(ROAD) && !defined(LEAVES) && !defined(PLANTS)
-    // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
+    // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims. Who bites one leans into that
+    // place too: the dead (the first bit of the grain, people.vert) stay whole
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
+        bool dead = (grain & 1) != 0;
         float gone = 1.05 * (1.0 - smoothstep(0.08, 0.11, length(v_rel)));
-        if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
+        if (day.who.w > 0.12 && day.who.w < 0.2 && !dead && length(v_rel.xz - q.xz) < 0.24) {
             gone = 0.6;
         }
-        if (length(v_rel.xz - q.xz) < 0.2) {
+        if (!dead && length(v_rel.xz - q.xz) < 0.2) {
             // the camera is squeezed against one's own back: it is gone, as if one looked with one's own eyes
             gone = max(gone, far < 0.52 ? 1.05 : 0.0);
         }
