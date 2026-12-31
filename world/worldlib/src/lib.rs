@@ -272,6 +272,8 @@ pub mod survive_rooms; // and find round the furniture
 pub mod survive_sill; // zombies climb through windows
 pub mod survive_warn; // what holds up a floor is about to go
 pub mod leaf;
+pub mod survive_room;
+pub mod survive_swing; // no room ahead for the gun: held in, at the hip, or upright and not shot
 pub mod survive_leaf; // the open doors of tall cupboards move one aside
 pub mod survive_window;
 pub mod survive_within;

@@ -51,10 +51,13 @@ struct Doing {
     reload: f32,
     met: bool,
     lie: bool,
-    close: bool, // beside the open door of a cupboard
+    close: bool, // beside the open door of a cupboard, or with no room at all for a gun
+    give: f32,   // how much of what a gun can come back it has to (survive_room.rs), 0..1
+    draw: f32,   // so much is a blow drawn in (survive_swing.rs), 0..1,
+    stop: f32,   // and there in its way it is stopped, seconds from when it lands; 10: nowhere
 }
 
-const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false, close: false };
+const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false, lie: false, close: false, give: 0.0, draw: 0.0, stop: 10.0 };
 
 struct Figure {
     ch: Character,
@@ -63,6 +66,7 @@ struct Figure {
     swung: f32,
     swings: u32,
     close: f32,
+    caught: (f32, f32), // Holding's
     keys: Vec<[f32; rig::NUMBERS]>,
     on: [Option<ItemId>; SLOTS], // what is fitted to the gun
 }
@@ -90,14 +94,20 @@ impl Figure {
         let mut ch = Character::new();
         ch.motion.survival = true;
         ch.place(0.0, 0.0, PI);
-        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, close: 0.0, keys: keys, on: [None; SLOTS] }
+        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, close: 0.0, caught: (-1.0, 0.0), keys: keys, on: [None; SLOTS] }
     }
 
     // One step as the game has it (survive_fight.rs, pose_hands).
     fn step(&mut self, w: u8, d: &Doing) -> (Mat4, Held) {
         self.time += DT;
         self.swung += DT;
-        self.close = survive_held::drawn_in(self.close, d.close, DT);
+        self.close = survive_held::drawn_in(self.close, d.close, DT).max(d.draw);
+        let t = strikes::clock(w, self.swung, d.met);
+        if self.caught.0 >= 0.0 {
+            self.caught.0 += DT;
+        } else if self.swings > 0 && t >= d.stop && self.swung < 2.0 {
+            self.caught = (0.0, t);
+        }
         let ahead = (-fang::math::sin(self.ch.yaw), -fang::math::cos(self.ch.yaw));
         self.ch.sneaking = d.sneak;
         self.ch.lie.down = d.lie;
@@ -126,6 +136,8 @@ impl Figure {
             time: self.time,
             on: self.on,
             close: self.close,
+            give: d.give * survive_held::most(w),
+            caught: self.caught,
         };
         let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
         if !self.keys.is_empty() {
@@ -153,6 +165,7 @@ impl Figure {
 
     fn strike(&mut self) {
         self.swung = -DT;
+        self.caught = (-1.0, 0.0);
         self.swings += 1;
     }
 }
@@ -177,6 +190,9 @@ const WHAT: [&str; FAULTS] = [
     "the weapon is in the head or the trunk, cm",
 ];
 const LIMIT: [f32; FAULTS] = [3.0, 2.0, 72.0, 48.0, 62.0, 75.0, 3.0];
+// (a blow that is drawn in and stopped is between poses that were not made for one another, for a step or two)
+const LIMIT_STOP: [f32; FAULTS] = [3.0, 5.0, 80.0, 48.0, 62.0, 75.0, 3.0];
+const JOINT_STOP: f32 = 85.0;
 
 // How deep a point is in the trunk: an upright ellipse about the spine, from the hips to below the shoulders; metres.
 fn in_trunk(ch: &Character, p: Vec3, slim: f32) -> f32 {
@@ -195,20 +211,6 @@ fn in_trunk(ch: &Character, p: Vec3, slim: f32) -> f32 {
     let (a, b) = (v.dot(across) / (0.165 * slim), v.dot(front) / (0.125 * slim));
     let d = (a * a + b * b).sqrt();
     if d >= 1.0 { 0.0 } else { (1.0 - d) * 0.125 * slim }
-}
-
-// How far what one strikes with reaches from the fist, metres (of the newer ones to the far end of the head).
-fn haft(w: u8) -> f32 {
-    match w {
-        weapon::BAT | weapon::NAIL_BAT => 0.7,
-        weapon::SPEAR => 0.85,
-        weapon::HATCHET => 0.33,
-        weapon::FIRE_AXE => 0.66,
-        weapon::SLEDGE => 0.68,
-        weapon::CROWBAR => 0.58,
-        weapon::MACHETE => 0.50,
-        _ => 0.22,
-    }
 }
 
 fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
@@ -247,7 +249,7 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     out[5] = degrees(front(&c).dot(front(&e)));
     // the haft, from past the fists to its head (13 cm steps; a gun's stock is meant to touch)
     if !gun && w != weapon::FISTS {
-        let long = haft(w);
+        let long = strikes::long(w);
         let skull = between(ch, NECK).0.lerp(between(ch, HEAD).0 + between(ch, HEAD).1 * 0.13, 0.75);
         for k in 1..9 {
             let p = h.grip + h.x * (long * k as f32 / 8.0);
@@ -321,16 +323,19 @@ impl Worst {
     }
 
     fn line(&self, name: &str, quick: bool) -> u32 {
+        self.within(name, if quick { JOINT_BLOW } else { JOINT }, &LIMIT)
+    }
+
+    fn within(&self, name: &str, limit: f32, most: &[f32; FAULTS]) -> u32 {
         let mut bad = 0;
-        let limit = if quick { JOINT_BLOW } else { JOINT };
         if self.joint > limit {
             bad += 1;
             println!("FAIL  {}: a joint turns {} degrees in a step (at most {}): {}", name, self.joint.round() as i32, limit as i32, self.joint_at);
         }
         for i in 0..FAULTS {
-            if self.v[i] > LIMIT[i] {
+            if self.v[i] > most[i] {
                 bad += 1;
-                println!("FAIL  {}: {}: {} (at most {}) {}", name, WHAT[i], self.v[i].round() as i32, LIMIT[i] as i32, self.at[i]);
+                println!("FAIL  {}: {}: {} (at most {}) {}", name, WHAT[i], self.v[i].round() as i32, most[i] as i32, self.at[i]);
             }
         }
         let n: Vec<String> = self.v.iter().map(|v| format!("{}", v.round() as i32)).collect();
@@ -369,7 +374,7 @@ fn low_faults(f: &Figure, w: u8, d: &Doing, h: &Held, own: Vec3) -> [f32; LOW] {
         out[0] = out[0].max(-at(bone).y);
     }
     out[0] = out[0].max(-fist(ch, LEFT[2]).y).max(-fist(ch, RIGHT[2]).y);
-    let long = if gun { survive_held::muzzle(w).0 / ch.units_per_metre() } else { haft(w) };
+    let long = if gun { survive_held::muzzle(w).0 / ch.units_per_metre() } else { strikes::long(w) };
     if w != weapon::FISTS {
         for k in 1..9 {
             out[0] = out[0].max(-(h.grip + h.x * (long * k as f32 / 8.0)).y);
@@ -577,12 +582,41 @@ fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
                 }
             }
             bad += worst.line(&format!("{} aimed", NAMES[w as usize]), false);
+            // aimed at what is so near that it has to come back, all the way, and then upright; and out of that again
+            let mut worst = Worst::new();
+            for sneak in 0..2 {
+                for j in 0..5 {
+                    let mut f = Figure::new(keys.clone());
+                    let mut d = STANDING;
+                    d.sneak = sneak == 1;
+                    d.raised = true;
+                    d.aside = (j as f32 - 2.0) * 0.3;
+                    for _i in 0..60 {
+                        f.step(w, &d);
+                    }
+                    for i in 0..480 {
+                        d.rise = 0.5 * fang::math::sin(i as f32 / 160.0 * PI);
+                        d.give = (1.0 - fang::math::cos(i as f32 / 60.0 * PI)) * 0.5;
+                        d.close = i % 240 > 130 && i % 240 < 200;
+                        let (_, h) = f.step(w, &d);
+                        worst.take(&f, w, &d, h, &|| format!("{} back, close {}, aimed {} aside, {} up{}", (d.give * 100.0).round() as i32, d.close, (d.aside * 57.29578).round() as i32, (d.rise * 57.29578).round() as i32, if d.sneak { ", bent" } else { "" }));
+                    }
+                    worst.was = None;
+                }
+            }
+            bad += worst.line(&format!("{} aimed without room", NAMES[w as usize]), false);
             let mut worst = Worst::new();
             let mut f = Figure::new(keys.clone());
             let mut d = STANDING;
-            for i in 0..170 {
+            for i in 0..340 {
+                // (the second time with no room ahead)
+                d.close = i > 150;
+                let i = i % 170;
                 d.reload = if i < 20 { 0.0 } else { (i - 20) as f32 / 150.0 };
                 let (_, h) = f.step(w, &d);
+                if i == 0 {
+                    worst.was = None;
+                }
                 if i >= 20 {
                     worst.take(&f, w, &d, h, &|| format!("{} of the way through loading", (d.reload * 100.0).round() as i32));
                 }
@@ -613,6 +647,36 @@ fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
                 }
                 bad += worst.line(&format!("{} swung{}", NAMES[w as usize], if met == 1 { " and met" } else { "" }), true);
             }
+            // drawn in more and more, and stopped sooner and later, or not at all
+            let mut worst = Worst::new();
+            for pace in 0..2u8 {
+                // (before a wall it is stopped as it lands, drawn in however far; later only by what is at the side, and hardly drawn in)
+                for b in 0..5 {
+                    for a in 0..(if b == 0 || b == 4 { 5 } else { 2 }) {
+                        let mut f = Figure::new(keys.clone());
+                        let mut d = STANDING;
+                        d.pace = pace;
+                        for _i in 0..60 {
+                            f.step(w, &d);
+                        }
+                        d.met = b < 4;
+                        d.stop = if b < 4 { strikes::MEET + 0.001 + 0.035 * b as f32 } else { 10.0 };
+                        for n in 0..2 {
+                            f.strike();
+                            for i in 0..((weapon::def(w).cooldown * 60.0) as i32) {
+                                // (drawn in while it comes round or goes back; when it is out it would be stopped)
+                                let t = strikes::clock(w, f.swung + DT, d.met);
+                                let held = i < 45 && (t <= strikes::MEET || t > 0.35 || f.caught.0 >= 0.0);
+                                d.draw = if held { (a as f32 * 0.25).min(d.draw + DT / 0.05).max(d.draw - DT / 0.15) } else { (d.draw - DT / 0.15).max(0.0) };
+                                let (_, h) = f.step(w, &d);
+                                worst.take(&f, w, &d, h, &|| format!("{}, blow {}, step {}, {} drawn in, stopped at {}", PACES[pace as usize], n + 1, i, d.draw, d.stop));
+                            }
+                        }
+                        worst.was = None;
+                    }
+                }
+            }
+            bad += worst.within(&format!("{} swung without room", NAMES[w as usize]), JOINT_STOP, &LIMIT_STOP);
         }
     }
     bad
@@ -805,7 +869,7 @@ fn bolt_check(only: &str) -> u32 {
     survive_held::build_parts(&mut b, weapon::MOSIN, Vec3::ZERO, x, y, on, false, 100.0);
     let mut near = 1.0e9f32;
     for i in 0..101 {
-        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on, close: 0.0 };
+        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on, close: 0.0, give: 0.0, caught: (-1.0, 0.0) };
         let hand = survive_held::hand_motion(h, x, y);
         for t in 0..b.triangle_count() {
             let p = [b.positions[b.indices[3 * t] as usize], b.positions[b.indices[3 * t + 1] as usize], b.positions[b.indices[3 * t + 2] as usize]];
@@ -879,8 +943,16 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
                 d.raised = true;
                 d.rise = (c as f32 - 3.5) * 0.18;
             }
-            if what == "load" {
+            if what == "load" || what == "loadin" {
                 d.reload = (c as f32) / 7.0;
+                d.close = what == "loadin"; // with no room ahead
+            }
+            if what == "room" {
+                // aimed, and farther and farther back; the last two with no room at all
+                d.raised = true;
+                d.give = (c as f32 / 5.0).min(1.0);
+                d.close = c > 5;
+                d.sneak = c == 7;
             }
             if what == "lean" {
                 d.raised = c != 0 && c != 7;
@@ -899,7 +971,13 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
                     last = Some(f.step(w, &d));
                 }
             }
-            if what == "blow" || what == "blow2" || what == "met" {
+            if what == "stop" {
+                // against something at the side: a little drawn in, stopped as it is ahead, and back
+                d.met = true;
+                d.draw = 0.25;
+                d.stop = 0.02;
+            }
+            if what == "blow" || what == "blow2" || what == "met" || what == "stop" {
                 if what == "blow2" {
                     f.strike();
                     for _i in 0..48 {
@@ -1089,6 +1167,8 @@ fn vault_sheet(w: u8, what: &str) {
                     time: 0.0,
                     on: [None; SLOTS],
                     close: 0.0,
+                    give: 0.0,
+                    caught: (-1.0, 0.0),
                 };
                 let (_, stance) = survive_held::arms_now(&mut blend, holding, 0.0, 0.0, 1.0 / 60.0, true);
                 ch.arms = stance.arms;

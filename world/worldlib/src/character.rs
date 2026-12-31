@@ -159,7 +159,7 @@ fn same_reach(a: &Option<Reach>, b: &Option<Reach>) -> bool {
 }
 
 fn same_overlay(a: &Overlay, b: &Overlay) -> bool {
-    if a.on != b.on || a.twist != b.twist || a.lean != b.lean || a.weight != b.weight || a.rw != b.rw || a.lw != b.lw || a.kw != b.kw || a.two != b.two || a.chest != b.chest || a.head != b.head || a.pitch != b.pitch {
+    if a.on != b.on || a.twist != b.twist || a.lean != b.lean || a.weight != b.weight || a.rw != b.rw || a.lw != b.lw || a.kw != b.kw || a.two != b.two || a.chest != b.chest || a.head != b.head || a.pitch != b.pitch || a.back != b.back {
         return false;
     }
     let keys = match (&a.key, &b.key) {

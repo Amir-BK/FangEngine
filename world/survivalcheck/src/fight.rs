@@ -46,6 +46,8 @@ pub fn arm(g: &mut Game, w: u8) {
         weapon::GARAND => give(g, "garand", "1"),
         weapon::WINCHESTER => give(g, "winchester", "1"),
         weapon::SMG => give(g, "smg", "1"),
+        weapon::NAIL_BAT => give(g, item::WORDS[item::NAIL_BAT as usize], "1"),
+        weapon::SPEAR => give(g, item::WORDS[item::SPEAR as usize], "1"),
         // the newer ones: items and weapons count on from the AK's
         _ => {
             if w >= weapon::AK {

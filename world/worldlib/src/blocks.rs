@@ -758,15 +758,6 @@ impl Blocks {
         far <= 1.0 && self.list[i].framed()
     }
 
-    // Is somebody at (x, y, z) close to a wall of a house of one's own?
-    pub fn hems(&self, x: f64, y: f64, z: f64) -> bool {
-        const CLOSE: f64 = 60.0;
-        self.framed && self.pick(x - CLOSE, x + CLOSE, y - CLOSE, y + CLOSE).into_iter().any(|i| {
-            let b = &self.list[i];
-            b.framed() && b.half() < HALF && b.z < z + TALL && b.top() > z && (b.x - x).abs() < CLOSE && (b.y - y).abs() < CLOSE
-        })
-    }
-
     fn first(&self, p: [f64; 3], q: [f64; 3], grow: f64, bodies: bool) -> (f64, usize) {
         let grow = grow.max(SEAM);
         let mut best = 2.0;

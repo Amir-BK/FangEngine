@@ -1357,7 +1357,7 @@ impl Survival {
         let sprint = sprint && !lies;
         let sneak = self.sneaking && !lies;
         let lean = self.lean_wanted(input, sprint);
-        Gait { walk: self.sneaking || up || lies || lean != 0.0, sprint: sprint, sneak: sneak, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || lean != 0.0 || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 && !self.lie_between, lean: lean }
+        Gait { walk: self.sneaking || up || lies || lean != 0.0, sprint: sprint, sneak: sneak, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || lean != 0.0 || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 && !self.lie_between && !self.fight.room.blind, lean: lean }
     }
 
     pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {

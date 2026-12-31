@@ -109,6 +109,11 @@ pub fn stands(kind: u8) -> u8 {
 pub const HUNG: u8 = 2; // the stage of a doorway with a door in it,
 pub const BARRED: u8 = 3; // and with that barred
 
+// How many pieces of a kind are planned at once: stairs are two, for a flight is half of them.
+pub fn at_once(kind: u8) -> u16 {
+    if kind == FLIGHT { 2 } else { 1 }
+}
+
 // Stage `n` of a kind, the first is 0.
 pub fn stage(kind: u8, n: u8) -> Stage {
     let made = |name: &'static str, wood: u16, nails: u16, scrap: u16, tape: u16, hp: f64, seconds: f64, noise: f64| structure::stage_of(name, wood, nails, scrap, tape, hp, seconds, noise);

@@ -1702,6 +1702,21 @@ impl World {
         self.house_way(p, q, grow).far(1.0)
     }
 
+    // How far something held out gets from p towards q before furniture, a frame or a door leaf of an open house (House::things_way). The
+    // walls are sight_blocked's to say: house_way is the camera's, and that goes through no window.
+    pub fn things_way(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let mut best = 1.0f64;
+        let at = |v: f64| (v / 1000.0).floor() as i32;
+        for cy in at(p[1] - HOUSE_SPAN)..(at(p[1] + HOUSE_SPAN) + 1) {
+            for cx in at(p[0] - HOUSE_SPAN)..(at(p[0] + HOUSE_SPAN) + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    best = self.slots[i].open.iter().fold(best, |m, h| h.things_way(p, q).min(m));
+                }
+            }
+        }
+        best
+    }
+
     pub fn house_way(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> housewalk::Way {
         let mut way = housewalk::Way::open();
         let cx0 = ((p[0] - HOUSE_SPAN) / 1000.0).floor() as i32;

@@ -326,8 +326,9 @@ fn bands(p: &mut Patch, park: &Park, wall: &Wall, n: usize, column: &dyn Fn(usiz
         // a chunk draws the pieces whose middle it has
         let mine = holds(p, park, (here.0 + next.0) * 0.5, (here.1 + next.1) * 0.5);
         let was = before.len() > 0 && {
-            let q = (wall.at)((before[0][0] + c[0][0]) * 0.5, 0.0);
-            holds(p, park, q.0, q.1)
+            // (the same place that `mine` took for it: on a wall that bends, the middle along it is another, maybe in another chunk)
+            let q = (wall.at)(before[0][0], 0.0);
+            holds(p, park, (q.0 + here.0) * 0.5, (q.1 + here.1) * 0.5)
         };
         let mut ids: Vec<u32> = Vec::new();
         if was || (mine && i < n) {

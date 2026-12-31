@@ -190,9 +190,60 @@ What differs from the plan above, or was not said there:
 - **A blow** is a zombie's or a fire's; hunger, thirst, bleeding and cold do not get one up.
 - **Not while lying:** the shove (V) and the fire bottle (G).
 - **A zombie that is already chasing or hunting** keeps the eyes it has for one who stands.
-- **Walls.** The room is that of the body. A long gun's muzzle reaches farther ahead than 28 units and can be drawn into a wall.
+- **Walls.** The room is that of the body. A long gun's muzzle reaches farther ahead than 28 units and can be drawn into a wall ("No room for the gun" below is for who
+  stands, walks or crouches).
 - **The wander over the shoulder** comes and goes with the aim in a quarter of a second, so that the view does not jump.
 - **On the pad** B tapped is C on letting go, not on pressing, so that a hold can be told from it.
+
+## No room for the gun
+
+A gun held out went through walls, doors, furniture and cars, and shot from behind them. What the player holds now makes way, in the steps the makers of Arma Reforger describe for
+theirs: `worldlib/src/survive_room.rs` (how much room there is, and what follows), `survive_held.rs` (the poses). Checks: `room` and `poke` of `survivalcheck`, "aimed without room" and
+"loaded" of `posecheck` (`bash tools/pose-sheet.sh mosin room|loadin` draws them).
+
+1. **A little short:** the chest leans back, then the hands bring the gun back to the hip (a short one to the breast). It shoots as before, over the shoulder.
+2. **Too short for the sights:** they are not to be had, or lower themselves and come back when there is room, as with a reload. The screen says "No room to look down the sights".
+3. **None even at the hip:** the gun goes upright and does not shoot. The round stays in it, the cross-hair is faint, and the trigger brings up "No room to shoot".
+
+At rest, running and loading the gun goes upright, or to the belt, as far as it has to. Loading is never refused.
+
+From the middle of the body to a wall of one's own house, in centimetres:
+
+| | shoots from | at the shoulder from | sights from |
+|---|---|---|---|
+| Pistol | 42 or nearer (the body stops at 36) | 72 | 65 |
+| Submachine gun | 57 | 65 | 95 |
+| AK | 72 | 80 | 117 |
+| Shotgun | 80 | 95 | 125 |
+| Mosin | 95 | 117 | 147 |
+
+- **What is asked** is the line the gun would have with room enough, never the one it has just now; otherwise it would go to and fro. Three lines side by side, from the chest over the fist to before the
+  muzzle, and a little farther for who walks that way. Down the sights it is the line before the eye.
+- **Windows are open.** The camera goes through no window (`World::house_way`, `Blocks::view`), so the gun does not ask the camera's rules but those of sight, and `World::things_way` for what sight looks
+  past: furniture, frames, treads, open door leaves. From before a window every gun shoots out of it.
+- **How it was measured.** `poke` puts the player before things at 227 places (houses in and out, cars, fences, trunks, a hut of one's own), each with one of eight weapons, so 28 for a gun,
+  and turns eight ways. A gun is in something in at most 4 of 100 looks, or the check fails (the arms, which are only counted, in up to 7); most of what is left is where the body itself touches an open cupboard or door.
+- **Running up to a wall** the body still leans ahead for some steps where it stops, and a long gun held upright leans with it: up to 12 cm into the wall, for a moment.
+- **Not there:** lying down; survivors, the squad, bots and other players, whose guns are held as before; a wall of bare
+  studs, which one shoots through as before.
+
+## A swing meets a wall
+
+A bat went through the wall one stood before and came out of it on the other side. What the player strikes with now stops there and bounces back, as in Dark Souls III and Mordhau:
+`worldlib/src/survive_swing.rs`, with the poses in `strikes.rs`. Checks: `swing` and `poke` of `survivalcheck`, "swung without room" of `posecheck` (`bash tools/pose-sheet.sh bat stop`
+draws it).
+
+1. **At rest** it is drawn in towards the shoulder, as far as it has to be.
+2. **While a blow comes round** it is drawn in the same way, only quicker.
+3. **Once the blow has landed**, what is still in something solid stops there as long as a blow that hit somebody does, goes back the way it came, and home. It is heard, by what the thing is made of,
+   also where the rules had the blow meet nothing (a wall to the side, or just out of reach).
+
+- **Drawing only.** Whom and what a blow hits, how hard, and how soon the next one comes is as before: `Survival::strike` and `hack` decide it, by reach and by what is between. A zombie before a wall
+  loses as much as one in the open. The knock of a blow that by the rules met nothing is for the player's ears; no zombie comes for it.
+- **What is asked** is the very pose that would be drawn, tried with the weapon drawn in by none to five sixths and taking the least that is free, by the same three lines as a gun's.
+- **How well.** Of the looks `poke` takes, what one holds was in something at rest in 3 to 14 of 100 and in a blow in 28 to 43, depending on the weapon. Now it is at most 1 at rest and 3 in a blow.
+  As it lands a blow is quicker than it can be drawn in: straight at a wall its end is in there by up to 17 cm (the fire axe) for a step.
+- **Not there:** fists and shoves; lying down; survivors, the squad, bots and other players, who swing as before.
 
 ## As built: the weapons
 

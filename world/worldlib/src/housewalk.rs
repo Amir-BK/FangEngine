@@ -1800,6 +1800,35 @@ impl HouseWalk {
         best
     }
 
+    // Where the line from p to q runs into what sight() looks past, and a thing held out does not: furniture, treads, frames and sills, door
+    // leaves however they stand, and every board. A fraction of the way; 1.0 if there is nothing. What p itself is in does not count.
+    pub fn things_way(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        if !self.crosses(p, q) {
+            return 1.0;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let (from, to) = ([pa, pf, p[2]], [qa, qf, q[2]]);
+        let meet = |best: f64, b: &Block| {
+            let t = enter_box(from, to, b, 0.0);
+            if t > 0.0 { best.min(t) } else { best }
+        };
+        let mut best = 1.0f64;
+        for list in [&self.pieces, &self.trim] {
+            best = list.iter().fold(best, meet);
+        }
+        best = self.cover.iter().skip(self.lids).fold(best, meet);
+        for i in 0..self.doors.len() {
+            if let Some(b) = self.door_block(i) {
+                best = meet(best, &b);
+            }
+        }
+        for o in self.boards.iter() {
+            best = meet(best, &o.b);
+        }
+        best
+    }
+
     // May the line from p to q touch this house at all?
     fn crosses(&self, p: [f64; 3], q: [f64; 3]) -> bool {
         let dx = p[0] - self.cx;
