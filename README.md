@@ -19,12 +19,12 @@ It was built by AI agents, so everything in it can be run from a script and chec
 | ![A town in the rain at night, with puddles and lit windows](docs/film-rain.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
 | ![A charge blows the roof off a farmhouse](docs/film-blast.jpg) | ![Survival as it is played: a zombie has hold of the player before a police station](docs/play-survival.jpg) |
 
-No texture files, no recorded sounds (but for [one room](#one-room-as-real-as-it-gets) that is all about textures). The last picture is a frame of the game as it is played. The others are stills from a film of
+No texture files, no recorded sounds (but for the [warehouse](#high-fidelity-graphics), which is all about textures). The last picture is a frame of the game as it is played. The others are stills from a film of
 [scenes](docs/design/scenes.md) that the engine plays from text files and renders offline, with more detail and blur than in play.
 
 - [The modules](#the-modules): the engine, the world on top of it, and how they are kept apart
 - [Gameplay prototypes](#gameplay-prototypes): six kinds of game on the same engine and the same island
-- [One room, as real as it gets](#one-room-as-real-as-it-gets): textured models, and light followed by rays
+- [High fidelity graphics](#high-fidelity-graphics): textured models, and light followed by rays
 - [The game](#the-game), and its [guide](world/GUIDE.md) with every key and switch
 - [Is it Rattle or Rust?](#is-it-rattle-or-rust) and [what is proved](#what-is-proved)
 - [Building and running](#building-and-running)
@@ -126,7 +126,7 @@ the island, the people, the zombies, the vehicles, the weapons and the fire; wha
 
 Smaller ones, from bricks to a 3D space shooter, are [further up](#small-programs-on-the-engine); how the modes are told apart in the code is in [docs/design/modes.md](docs/design/modes.md).
 
-## One room, as real as it gets
+## High fidelity graphics
 
 ![A warehouse with sun through its windows and dust in the air: racks with goods, a forklift, crates, a wet floor sign](docs/ray-hall.jpg)
 
