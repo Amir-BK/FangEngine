@@ -19,11 +19,12 @@ It was built by AI agents, so everything in it can be run from a script and chec
 | ![A town in the rain at night, with puddles and lit windows](docs/film-rain.jpg) | ![A house burns after an aeroplane flew into it](docs/film-crash.jpg) |
 | ![A charge blows the roof off a farmhouse](docs/film-blast.jpg) | ![Survival as it is played: a zombie has hold of the player before a police station](docs/play-survival.jpg) |
 
-No texture files, no recorded sounds. The last picture is a frame of the game as it is played. The others are stills from a film of
+No texture files, no recorded sounds (but for [one room](#one-room-as-real-as-it-gets) that is all about textures). The last picture is a frame of the game as it is played. The others are stills from a film of
 [scenes](docs/design/scenes.md) that the engine plays from text files and renders offline, with more detail and blur than in play.
 
 - [The modules](#the-modules): the engine, the world on top of it, and how they are kept apart
 - [Gameplay prototypes](#gameplay-prototypes): six kinds of game on the same engine and the same island
+- [One room, as real as it gets](#one-room-as-real-as-it-gets): textured models, and light followed by rays
 - [The game](#the-game), and its [guide](world/GUIDE.md) with every key and switch
 - [Is it Rattle or Rust?](#is-it-rattle-or-rust) and [what is proved](#what-is-proved)
 - [Building and running](#building-and-running)
@@ -124,6 +125,26 @@ the island, the people, the zombies, the vehicles, the weapons and the fire; wha
 | **Survival**, Arcade or Hardcore: search houses by day, hold out by night, with a grid inventory, ballistics, building, and strangers who may be friends. Also **online**, on one shared server. | **Flight, Sandbox and Test Map**: every vehicle, item and tool of destruction laid out to be tried, and a console to call up the rest. |
 
 Smaller ones, from bricks to a 3D space shooter, are [further up](#small-programs-on-the-engine); how the modes are told apart in the code is in [docs/design/modes.md](docs/design/modes.md).
+
+## One room, as real as it gets
+
+![A warehouse with sun through its windows and dust in the air: racks with goods, a forklift, crates, a wet floor sign](docs/ray-hall.jpg)
+
+The island is drawn without a single texture, because everything on it comes from code. That is a choice and not a limit. [`fangray`](fangray/README.md) is a second renderer, for
+small places seen from near: textured, physically based materials, and all light followed by rays on the graphics card. The sun comes through the windows, bounces off the floor,
+shines in the shrink film and hangs in the dust. None of it is baked, so the time of day changes at a key.
+
+| | |
+|---|---|
+| ![A red forklift with a pallet in low evening sun, before racks of goods](docs/ray-forklift.jpg) | ![A packing bench with gloves, papers and a cable reel; a ladder and a stack of tyres behind it](docs/ray-bench.jpg) |
+
+The [warehouse](examples/warehouse/README.md) has 15 million triangles, and one can walk about in it: 45 to 65 frames a second on an RTX 5080, drawn at 1738 x 977. These pictures are the
+same program standing still for some seconds, while it adds up frames. It needs Windows and a card with ray cores. `rustc` builds it; it has not been tried with Rattle, and
+nothing in it is proved.
+
+**The models and textures are not in this repository.** The 52 models are NVIDIA's [SimReady assets](https://huggingface.co/datasets/nvidia/simready-assets)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), in the glTF edition by [Horrd](https://horrd.com/nvidia/), with their textures compressed here; the concrete, bricks and steel sheet are from
+[ambientCG](https://ambientcg.com) (CC0). The [warehouse's README](examples/warehouse/README.md) says how to fetch and convert them.
 
 ## The game
 
