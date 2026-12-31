@@ -941,7 +941,10 @@ fn driver(stamp: u32, url: &str, word: &str, kept: &str) {
         nearest = g.all[0].herd.iter().fold(nearest, |n, z| n.min(off(z, &g)));
     }
     let caught = g.all.iter().any(|w| w.said.iter().any(|s| matches!(s, Said::Moved(_))));
-    check.line(nearest < 300.0 && pursued == 0 && !caught && g.all[0].id != 0 && g.all[1].id != 0, &format!("zombies come up to {:.1} m from the car: none is ever after the driver or the one beside him, and neither is caught", nearest * 0.03));
+    // (that one comes so near is up to where they live, which is another secret on every server, and to the walls between: check-horde tries
+    // another server then. That none takes notice of those inside is what this is about, and has a line of its own.)
+    check.line(nearest < 300.0, &format!("zombies come up to {:.1} m from the car", nearest * 0.03));
+    check.line(pursued == 0 && !caught && g.all[0].id != 0 && g.all[1].id != 0, "none is ever after the driver or the one beside him, and neither is caught");
     end(&check);
 }
 
@@ -1023,29 +1026,52 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let fallen = g.all[0].fell.len();
     check.line(fallen > 0 && g.all[0].fell == g.all[1].fell, &format!("a car driven into them: {} fall, as the driver and the one beside him see", fallen));
     check.line(both_heard && thuds(&g.all[0]) == fallen, &format!("each is heard once, by the driver too ({} thuds)", thuds(&g.all[0])));
-    // (a car that speeds up wins back in two steps what it has lost: held against where its own inputs would have taken it from the Ride before)
+    // (held against where its own inputs take it from the Ride before. Two Rides are two steps or more apart, and on a busy machine several
+    // inputs come in them: a car at its top speed has then won back what it lost before the next Ride tells of it. So the speed at the end is not
+    // what is asked: the Ride has to be, bit for bit, what the inputs give with the loss taken after one of them, as the server takes it.)
     // (how many Rides had come when the first thud was heard: the Ride of its step is the last of those, or the next)
     let heard_at = g.all[0].heard.iter().zip(g.all[0].heard_rides.iter()).find(|(h, _)| h.0 == 5).map(|(_, &n)| n);
     let n = heard_at.unwrap_or(0);
     let around = &g.all[0].ridden[n.saturating_sub(6)..g.all[0].ridden.len().min(n + 3)];
     let mut near = Vec::new();
+    let mut lost = None;
     let mut kept_most = 1.0_f64;
     for pair in around.windows(2) {
-        let mut ride = match Ride::from_bytes(pair[0].kind, &pair[0].bits) {
+        let from = match Ride::from_bytes(pair[0].kind, &pair[0].bits) {
             Some(r) => r,
             None => continue,
         };
-        for press in g.all[0].pressed.iter().filter(|p| p.0 > pair[0].answered && p.0 <= pair[1].answered) {
-            let c = ride.chunk();
-            world.settle(c[0], c[1], walker::NEAR);
-            let _ = fleet::step(&mut world, &mut ride, Some(&press.1), &mut near);
+        let presses: Vec<Press> = g.all[0].pressed.iter().filter(|p| p.0 > pair[0].answered && p.0 <= pair[1].answered).map(|p| p.1).collect();
+        // (the inputs, with the loss after the first `after` of them; more than there are: no loss)
+        let mut replay = |after: usize| {
+            let mut ride = from;
+            for k in 0..=presses.len() {
+                if let (true, Ride::Car(c)) = (k == after, &mut ride) {
+                    c.speed = (f64::from_bits(c.speed) * CAR_SLOWING).to_bits();
+                }
+                if let Some(press) = presses.get(k) {
+                    let c = ride.chunk();
+                    world.settle(c[0], c[1], walker::NEAR);
+                    let _ = fleet::step(&mut world, &mut ride, Some(press), &mut near);
+                }
+            }
+            ride
+        };
+        let would = replay(presses.len() + 1);
+        // (or it is plainly slower than that: when it met more than one thing between two Rides, no single loss gives the very bits)
+        let going = (fleet::rolls(&would).speed as f64 - 32768.0).abs() / 8.0;
+        if going > 90.0 {
+            kept_most = kept_most.min(pace(pair[1].kind, &pair[1].bits) / going);
         }
-        let would = (fleet::rolls(&ride).speed as f64 - 32768.0).abs() / 8.0;
-        if would > 90.0 {
-            kept_most = kept_most.min(pace(pair[1].kind, &pair[1].bits) / would);
+        if would.bytes() != pair[1].bits {
+            lost = lost.or((0..=presses.len()).find(|&j| replay(j).bytes() == pair[1].bits).map(|j| (j, presses.len(), pace(pair[1].kind, &pair[1].bits), going)));
         }
     }
-    check.line(heard_at.is_some() && kept_most < 0.95, &format!("and the car is slower for it ({:.0} % of what it would be going)", kept_most * 100.0));
+    let said = match lost {
+        Some((j, of, got, would)) => format!("{:.0} units a second and not {:.0}, the loss after {} of {} inputs", got, would, j, of),
+        None => format!("no single loss gives the Ride, the least of them has {:.0} % of its speed", kept_most * 100.0),
+    };
+    check.line(heard_at.is_some() && (lost.is_some() || kept_most < 0.95), &format!("and the car is slower for it ({})", said));
     end(&check);
 }
 

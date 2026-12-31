@@ -58,15 +58,18 @@ wheels() {
   return $rc
 }
 heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
-# (on one server in five nobody lives near enough to hear the car: then once more on another, where others live)
+# (on one server in five nobody lives near enough to hear the car, and on some none that hears it comes up to it: then once more on another,
+# where others live, three times in all. Not when one of them was after somebody in the car.)
 driver() {
-  local out rc=0
-  out=$(wheels driver $((PORT + 7)) driver "busy:0 foot:0") || rc=1
-  if [ $rc = 1 ] && grep -q ': 0 go to look' <<< "$out"; then
-    echo "     nobody by the car heard it: once more, on a server where others live"
-    rm -rf "$T/driver"
+  local out rc try
+  for try in 1 2 3; do
     rc=0; out=$(wheels driver $((PORT + 7)) driver "busy:0 foot:0") || rc=1
-  fi
+    [ $try != 3 ] && [ $rc = 1 ] && grep -q -e ': 0 go to look' -e '^FAIL zombies come up to' <<< "$out" && ! grep -q '^FAIL none is ever after' <<< "$out" || break
+    sed 's/^PASS/     passed then:/;s/^FAIL/     failed then:/' <<< "$out"
+    echo "     no zombie came by the car: once more, on a server where others live"
+    # (the save and what the server keeps beside it, driver.prev among them: the newest of them would be the world again)
+    rm -rf "$T/driver" "$T/driver".*
+  done
   echo "$out"
   return $rc
 }
