@@ -108,6 +108,13 @@ and those below it, never one above:
 
 ![2D lights, solved for the whole picture every frame](docs/radiance.gif)
 
+### A planet, in a repository of its own
+
+[**FangPlanet**](https://github.com/Amir-BK/FangPlanet) is a ball of 6 km radius, made from one number while you fly round it, from orbit down to between the blades of grass, with a ship you can walk about in, a gas giant to
+dive into and a second moon to land on. It draws with `fangvk` through shaders of its own, takes its trees, weather, rivers' method and figure from FangWorld, and builds by itself.
+
+[![The ship between the gas giant and the planet](docs/fangplanet.jpg)](https://github.com/Amir-BK/FangPlanet)
+
 ## Gameplay prototypes
 
 An engine is only shown to be one by the games it can carry, so there are several, each a proof of concept: a shooter from the shoulder, a flying game, a tactics game seen from above. They share
