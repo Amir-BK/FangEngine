@@ -1,7 +1,8 @@
 // survive_room - what the player's gun does where there is no room for it (docs/design/arms.md, "No room for the gun"): walls, shut doors,
 // furniture, cars, fences and trunks. As the makers of Arma Reforger have it: a little short of room the chest leans back, then the hands come
-// back until the gun is at the hip, where one still shoots but does not look down the sights; without any room it is held upright and does not
-// shoot. The poses are survive_held.rs's. What is asked is always the line the gun would have with room enough, never the one it has now, or it
+// back until the gun is at the hip, where one still shoots but does not look down the sights; without any room it is held upright. It comes
+// down for a shot whose own way is free (out of a window one stands at, past a door post or a lamp), and else does not shoot: then the trigger
+// shoves off whoever is at one's throat. The poses are survive_held.rs's. What is asked is always the line the gun would have with room enough, never the one it has now, or it
 // would go to and fro. Only the player's, on foot, and not lying: others hold theirs as before. Ours, not ZombieGame's.
 
 use fang::math::{Quat, Vec3, PI};
@@ -12,6 +13,7 @@ use crate::collide::sight_enter;
 use crate::lying;
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_LOG};
 use crate::survive::{Step, Survival};
+use crate::survive_fight::shot_ray;
 use crate::survive_held::{self, Holding, Stance};
 use crate::survive_sights;
 use crate::world::World;
@@ -23,6 +25,8 @@ const SLACK: f32 = 2.0; // units more than were wanting it takes to do again wha
 const COMES: f32 = 110.0; // units a second the gun comes back,
 const GOES: f32 = 45.0; // and out again
 const TURNS: f32 = 0.10; // seconds to hold it upright
+const DOWN: f64 = 0.4; // seconds it stays down after a shot for which it came down
+const PAST: f64 = 4.0; // so much farther than the muzzle a round has to get, for its way to be free
 const LOWERED: f32 = 3.0; // at rest, or loading, it is upright when it wants for so much
 const BESIDE: f32 = 1.2; // half as wide as a gun and a fist are
 const BACK: f32 = 1.6; // the middle between the shoulders is so far behind the feet's middle, as one stands with a gun,
@@ -33,12 +37,12 @@ const BENT: f32 = 12.0; // and so much lower sneaking
 pub struct Room {
     pub want: f32,   // units too little there are before the gun as it is now held; 0: it has room
     pub give: f32,   // units it is back for that
-    pub full: bool,  // it is not to be shot: too little room even at the hip (down the sights: before the eye)
+    pub full: bool,  // it is not to be shot: too little room even at the hip (down the sights: before the eye), and the round would not get out either
     pub blind: bool, // it is not to be looked along
     pub told: f64,   // seconds that the screen still says so
     was: [f64; 2],
     tight: bool, // too little even at the hip
-    up: bool, // held upright
+    pub(crate) up: bool, // held upright
 }
 
 impl Room {
@@ -124,6 +128,13 @@ fn along(ch: &Character, h: &Holding, st: &Stance, yaw: f32, extra: f32) -> [[f6
 }
 
 impl Survival {
+    // Does a shot now get farther than `far` units from where it starts? (Shots start at the body, by the camera's line, not at the muzzle.)
+    fn gets_out(&mut self, world: &World, s: &Step, ch: &Character, far: f64) -> bool {
+        let eye = ch.aloft(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP);
+        let (a, d) = shot_ray(world, s.aim, eye[0], eye[1], ch.z, eye[2], &mut self.scratch);
+        world.sight_blocked(a, [a[0] + d[0] * far, a[1] + d[1] * far, a[2] + d[2] * far], &mut self.scratch).is_none()
+    }
+
     // Before the trigger is asked: how much room there is for the gun in hand.
     pub(crate) fn room_step(&mut self, s: &Step, world: &World, ch: &Character, boom: &Boom, w: u8) {
         let was = self.fight.room.was;
@@ -157,6 +168,7 @@ impl Survival {
         let ahead = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), face + PI).rotate(st.forward);
         let aim = wanting(world, &along(ch, &h, &st, face, FREE + rush(ahead)), &near, &mut scratch);
         let most = survive_held::most(w) * h.upm;
+        let held = along(ch, &h, &st, face, FREE);
         self.fight.room.tight = aim > if self.fight.room.tight { most - SLACK } else { most };
         // and before the eye, down its sights
         let eye = Boom::eye(world, ch);
@@ -167,10 +179,13 @@ impl Survival {
         let long = (survive_held::muzzle_fitted(w, h.on).0 - survive_sights::gun_fitted(w, h.on[survival::fit::SIGHT]).eye) as f64 + if self.fight.room.blind { SLACK as f64 } else { 0.0 };
         let k = long / length(d).max(0.001);
         self.fight.room.blind = world.poke_way(eye, [eye[0] + d[0] * k, eye[1] + d[1] * k, eye[2] + d[2] * k], &near, &mut scratch) < 1.0;
-        self.fight.room.full = if boom.sights >= survive_sights::SWAP { self.fight.room.blind } else { self.fight.room.tight };
+        let short = if boom.sights >= survive_sights::SWAP { self.fight.room.blind } else { self.fight.room.tight };
+        let span = |i: usize| length([held[i + 1][0] - held[i][0], held[i + 1][1] - held[i][1], held[i + 1][2] - held[i][2]]);
+        let free = short && self.gets_out(world, s, ch, span(0) + span(1) - most as f64 + PAST);
+        self.fight.room.full = short && !free;
         if doing.0 && doing.1 < 0.0 {
             self.fight.room.want = aim.min(most);
-            self.fight.room.up = self.fight.room.tight;
+            self.fight.room.up = self.fight.room.tight && !(free && self.fight.shot < DOWN);
             return;
         }
         h.raised = doing.0;

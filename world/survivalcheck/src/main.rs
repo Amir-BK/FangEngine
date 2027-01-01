@@ -55,6 +55,8 @@ mod gear;
 mod mend;
 mod leaves;
 mod poke;
+mod atwindow;
+mod hunt;
 mod room;
 mod swing;
 mod sills;
@@ -163,6 +165,8 @@ fn main() {
     if part("leaves") { leaves::run(&mut c); }
     if part("poke") { poke::run(&mut c); }
     if part("room") { room::run(&mut c); }
+    if part("atwindow") { atwindow::run(&mut c); }
+    if part("hunt") { hunt::run(&mut c); }
     if part("swing") { swing::run(&mut c); }
     if part("warn") { warn::run(&mut c); }
     if part("fortify") { fortify::run(&mut c); }

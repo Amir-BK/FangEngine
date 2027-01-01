@@ -13,6 +13,10 @@ The island already has three planar-mesh animals (`deer`, `fox`, `rabbit`) drawn
 | **Wild boar** (`BOAR`) | Sounders of 1–3 | Woods and swamps (never built-up town chunks) | Roots near berries and mushrooms; tolerates rain; flees wolves and gunfire; charges players who approach un-sneaking or wound it |
 | **Crow** (`CROW`) | Flocks of 3–6 | Everywhere | Daytime flier; dynamically climbs and orbits overhead above fresh animal carcasses and zombie body clusters; flushes noisily on sprinting players, shots, wolves, or zombies |
 
+**What it takes to kill one.** Animals have health on the scale of people (deer 65, wolf 55, boar 80), while the damage of weapons is made for zombies (a walker has 2.1), so a hit is
+turned into theirs as it is for people (`npc::harm`, `Mode::flesh`: 18 in arcade, 26 in hardcore). A rifle kills a deer with one shot in the body, a pistol with four, a knife with four blows; a boar
+takes one or two more. Until 31 December 2026 the numbers went in as they were, and a deer took sixteen rifle shots. Check: `hunt` of `survivalcheck`.
+
 ## Waves
 
 1. **Wave 1 — Rules and models:** Pure deterministic `survival::fauna` rules (species stats, activity rhythms, posture/rain sight scaling, predation/fear matrix, campfire fear, depletion, dressing/cooking/snare helpers); new planar models `wolf.rs`, `boar.rs`, `crow.rs` on `beast.rs`; carcass pose in `animal.rs`; stride and draw checks in `survivalcheck wildlife`.

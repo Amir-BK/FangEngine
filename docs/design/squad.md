@@ -10,6 +10,7 @@ walking, aiming, shooting and bandaging take from the same few action points. Wh
 
 - **The four are not alike.** Brick has the grenades, Magpie the legs, Deacon the long rifle, Stitch the bandages; each has a voice (`survival`'s squad.rs, `says`).
 - **A shot is a purchase.** More points make it surer; the pointer says the chance and the price before one pays.
+- **The pointer is generous with foes, not with friends.** Near a foe it is on them. One's own are picked only on the figure itself or on their card, so that a click beside a comrade is a step to there.
 - **Interrupts.** Points one keeps are worth something in the other side's turn: whoever has some may act when an enemy comes into sight.
 - **Loss is for good.** Who dies is gone, wounds bleed until somebody binds them, rounds are counted.
 

@@ -20,6 +20,7 @@ const NEAR: f64 = 300.0; // the camera's distance from what it looks at
 const FAR: f64 = 2300.0;
 const EDGE: f64 = 6.0; // pixels: at the edge of the picture the pointer moves it
 const CLICKED: f64 = 34.0; // pixels at 720 lines: so near somebody the pointer is on him
+const CLOSER: f64 = 12.0; // the same for one's own, whom one more often wants to walk past than to pick: on the figure itself, but not less than this
 
 pub struct View {
     pub at: [f64; 3], // what is looked at,
@@ -190,9 +191,17 @@ impl Squad {
             if !o.alive || !o.ours && !o.seen {
                 continue;
             }
-            if let Some(q) = self.view.seen([o.at[0], o.at[1], o.at[2] + if o.low { 22.0 } else { 32.0 }]) {
+            let high = if o.low { 22.0 } else { 32.0 };
+            if let Some(q) = self.view.seen([o.at[0], o.at[1], o.at[2] + high]) {
                 let d = (q[0] - p[0]).hypot((q[1] - p[1]) * 0.7);
-                if d < best {
+                // (whoever is still tied up is to be cut loose, and as easy to hit as a foe)
+                let on = if o.ours && !o.bound {
+                    let half = self.view.seen(o.at).map_or(0.0, |f| (f[1] - q[1]).abs());
+                    half.max(CLOSER * u).min(CLICKED * u)
+                } else {
+                    CLICKED * u
+                };
+                if d < best && d < on {
                     best = d;
                     self.hover.unit = Some(i);
                 }

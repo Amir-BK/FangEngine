@@ -113,7 +113,7 @@ pub fn hint(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     }
     if let Some(words) = s.fort_hint() {
         let mut up = 0.0;
-        if s.use_prompt().is_some() {
+        if crate::survhud_draw::lowest_taken(s) {
             up += LINE;
         }
         if s.fort_bar_prompt().is_some() || s.bar_prompt() || s.hide_at.is_some() {
